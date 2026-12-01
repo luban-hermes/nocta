@@ -1,73 +1,29 @@
-import { prisma } from "@/lib/db";
 import { canView, isAdmin } from "@/lib/auth";
-import { chatJSON } from "@/lib/ai";
-import { addByUrl } from "@/lib/bookmarks";
-import { contentDTO, monitorDTO, siteDTO } from "@/lib/data";
+import { chatRaw, chatTools, toolsUnsupported, type ChatMsg } from "@/lib/ai";
 import { getSettings } from "@/lib/settings";
 import { body, fail, json } from "@/lib/http";
-import { createHttpMonitor, createServerMonitor, parseSsh } from "@/lib/monitor";
+import { parseSsh } from "@/lib/monitor";
 import { normalizeUrl } from "@/lib/utils";
+import { loadCategories } from "@/lib/data";
+import { prisma } from "@/lib/db";
+import { runTool, TOOLS, toolDefs, type Ctx, type Out } from "@/lib/agent/tools";
+import type { AgentCard, AgentEffect, AgentReply } from "@/lib/agent-types";
 
-type Action = "add_site" | "add_content" | "add_bookmark" | "monitor_http" | "monitor_server" | "search" | "chat";
-interface Plan {
-  action: Action;
-  url?: string;
-  host?: string;
-  port?: number;
-  user?: string;
-  name?: string;
-  interval?: number;
-  query?: string;
-  reply?: string;
-}
+/*
+ * AI 助手 (v0.5.0): a tool-calling agent over the whole app (see lib/agent/tools.ts).
+ *  - providers with OpenAI-style function calling: `tools` + up to 6 steps;
+ *  - providers without it: the same tools described in the prompt, one JSON object per step ({"tool","args"} / {"reply"});
+ *  - no AI (or a visitor, who never spends tokens): the built-in rules (URL → 站点 / 内容, SSH → 服务器监控,
+ *    API / health → HTTP 监控, keywords → search, plus 导出 / 备份 / 书签小工具 / an attached file → 导入).
+ * Destructive and bulk tools only prepare a confirm card; /api/assistant/confirm executes them.
+ */
+
+type Hist = { role: "user" | "assistant"; content: string };
+const MAX_STEPS = 6;
 
 const URL_RE = /(https?:\/\/[^\s"'<>，。]+)|((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s"'<>，。]*)?)/i;
 const MONITOR_WORDS = /(监控|监测|盯着|探活|心跳|可用性|健康检查|monitor|uptime|ping)/i;
 const MONITOR_PATH = /(\/api(\/|$)|\/health|\/healthz|\/status|\/ping|\/ready|\/live|\/v\d+\/)/i;
-
-/** regex fallback when no AI is configured (or the AI answer is unusable) */
-function rulePlan(text: string): Plan {
-  const t = text.trim();
-  if (/^ssh\s/i.test(t) || /^[\w.-]+@[\w.-]+(:\d+)?$/.test(t) || /(服务器|server).*@/i.test(t)) {
-    const p = parseSsh(t);
-    if (p) return { action: "monitor_server", host: p.host, port: p.port, user: p.user };
-  }
-  const ipOnly = t.match(/(?:服务器|server|主机)\D*(\d{1,3}(?:\.\d{1,3}){3})(?::(\d+))?/i);
-  if (ipOnly) return { action: "monitor_server", host: ipOnly[1], port: Number(ipOnly[2] ?? 22), user: "root" };
-  const m = t.match(URL_RE);
-  if (m) {
-    const url = m[0].replace(/[),.;!?]+$/, "");
-    const u = normalizeUrl(url);
-    if (u) {
-      const sec = t.match(/(\d+)\s*(秒|s\b|sec)/i);
-      const min = t.match(/(\d+)\s*(分钟|min)/i);
-      const interval = sec ? Number(sec[1]) : min ? Number(min[1]) * 60 : undefined;
-      if (MONITOR_WORDS.test(t) || MONITOR_PATH.test(u.pathname) || /^(api|status|health)\./i.test(u.hostname)) return { action: "monitor_http", url: u.toString(), interval };
-      if (/(作为|当作|加到|放到).*(站点|导航)/.test(t)) return { action: "add_site", url: u.toString() };
-      if (/(稍后读|收藏这篇|文章|内容)/.test(t)) return { action: "add_content", url: u.toString() };
-      return { action: "add_bookmark", url: u.toString() };
-    }
-  }
-  return { action: "search", query: searchTerms(t) };
-}
-
-async function aiPlan(text: string): Promise<Plan | null> {
-  const out = await chatJSON<Plan>(
-    `你是「夜航书签」的 AI 助手，负责把用户的一句话转换成一个操作。可选 action：\n` +
-      `- add_site：把一个网站加入站点导航（通常是首页/裸域名）\n` +
-      `- add_content：收藏一篇文章/视频/仓库/帖子（带路径的具体页面）\n` +
-      `- add_bookmark：不确定是站点还是内容时使用\n` +
-      `- monitor_http：监控一个网址或 API 的可用性（health、status、api 地址或用户说“监控”）\n` +
-      `- monitor_server：监控一台服务器（SSH 字符串，如 ssh root@1.2.3.4 -p 2222），提取 host/port/user，绝不要输出密码\n` +
-      `- search：在已有书签和监控里搜索，提取 query\n` +
-      `- chat：其他闲聊或问题，用 reply 简短回答（中文，≤80 字），并说明你能做什么\n` +
-      `输出 JSON：{"action":string,"url"?:string,"host"?:string,"port"?:number,"user"?:string,"name"?:string,"interval"?:number,"query"?:string,"reply"?:string}`,
-    text,
-    300,
-  );
-  if (!out || typeof out.action !== "string") return null;
-  return out;
-}
 
 /** strip conversational filler so "帮我找一下开发相关的网站" searches for "开发" */
 function searchTerms(t: string) {
@@ -79,86 +35,215 @@ function searchTerms(t: string) {
     .trim();
 }
 
-async function search(q: string, withMonitors: boolean) {
-  if (!q) return { sites: [], contents: [], monitors: [] };
-  // a query that names a category ("开发", "AI 工具") also returns everything filed under it
-  const cats = await prisma.category.findMany({ where: { name: { contains: q } }, select: { id: true } });
-  const catIds = cats.map((c) => c.id);
-  const inCat = catIds.length ? [{ categoryId: { in: catIds } }] : [];
-  const [sites, contents, monitors] = await Promise.all([
-    prisma.site.findMany({ where: { OR: [{ name: { contains: q } }, { url: { contains: q } }, { description: { contains: q } }, ...inCat] }, take: 8 }),
-    prisma.content.findMany({ where: { OR: [{ title: { contains: q } }, { summary: { contains: q } }, { tags: { contains: q } }, { domain: { contains: q } }, ...inCat] }, take: 8 }),
-    withMonitors ? prisma.monitor.findMany({ where: { OR: [{ name: { contains: q } }, { url: { contains: q } }, { host: { contains: q } }] }, take: 5 }) : Promise.resolve([]),
-  ]);
-  return { sites: sites.map(siteDTO), contents: contents.map(contentDTO), monitors: monitors.map((m) => monitorDTO(m)) };
+/** the rules: one tool call decided without a model (also used for unambiguous inputs when AI is on) */
+function rulePlan(text: string, hasFile: boolean): { tool: string; args: Record<string, unknown> } | null {
+  const t = text.trim();
+  if (hasFile && (/导入|import/i.test(t) || t.length < 30)) return { tool: "import_bookmarks", args: {} };
+  if (/^ssh\s/i.test(t) || /^[\w.-]+@[\w.-]+(:\d+)?$/.test(t) || /(服务器|server).*@/i.test(t)) {
+    const p = parseSsh(t);
+    if (p) return { tool: "add_monitor", args: { kind: "server", ssh: `ssh ${p.user}@${p.host} -p ${p.port}` } };
+  }
+  const ipOnly = t.match(/(?:服务器|server|主机)\D*(\d{1,3}(?:\.\d{1,3}){3})(?::(\d+))?/i);
+  if (ipOnly) return { tool: "add_monitor", args: { kind: "server", ssh: `root@${ipOnly[1]}:${ipOnly[2] ?? 22}` } };
+  const m = t.match(URL_RE);
+  if (m) {
+    const u = normalizeUrl(m[0].replace(/[),.;!?]+$/, ""));
+    if (u) {
+      const sec = t.match(/(\d+)\s*(秒|s\b|sec)/i);
+      const min = t.match(/(\d+)\s*(分钟|min)/i);
+      const interval = sec ? Number(sec[1]) : min ? Number(min[1]) * 60 : undefined;
+      if (MONITOR_WORDS.test(t) || MONITOR_PATH.test(u.pathname) || /^(api|status|health)\./i.test(u.hostname)) return { tool: "add_monitor", args: { kind: "http", url: u.toString(), interval } };
+      if (/(摘要|总结|讲了什么|summar)/i.test(t)) return { tool: "summarize_url", args: { url: u.toString() } };
+      if (/(作为|当作|加到|放到).*(站点|导航)/.test(t)) return { tool: "add_bookmark", args: { url: u.toString(), as: "site" } };
+      if (/(稍后读|收藏这篇|文章|内容)/.test(t)) return { tool: "add_bookmark", args: { url: u.toString(), as: "content" } };
+      return { tool: "add_bookmark", args: { url: u.toString(), as: "auto" } };
+    }
+  }
+  if (/(书签小工具|小书签|bookmarklet|一键保存|一键收藏)/i.test(t)) return { tool: "get_bookmarklet", args: {} };
+  if (/导出/.test(t) && /(书签|收藏|html|全部)/i.test(t)) return { tool: "export_bookmarks", args: {} };
+  if (/(立即|马上|现在)?备份(一下|一次)?$|^备份/.test(t) && !/恢复|列表/.test(t)) return { tool: "backup_now", args: {} };
+  if (/备份列表|有哪些备份|列出备份/.test(t)) return { tool: "list_backups", args: {} };
+  if (/(监控|服务器).*(状态|怎么样|正常吗|异常|挂)/.test(t) || /^(状态|异常)$/.test(t)) return { tool: "monitor_status", args: { only_problems: /异常|挂/.test(t) } };
+  if (/^(分类|有哪些分类|列出分类)/.test(t)) return { tool: "list_categories", args: {} };
+  return null;
 }
 
-const HELP = "我可以帮你：\n· 粘贴网址 → 自动收藏为站点或内容\n· 粘贴 SSH 命令（如 ssh root@203.0.113.50 -p 2222）→ 添加服务器监控\n· 粘贴 API / health 地址 → 添加 HTTP 监控\n· 输入关键词 → 搜索已有书签";
+/** inputs the rules handle exactly the same way the model would (a bare URL / SSH string / monitor request / attached file) */
+function unambiguous(text: string, hasFile: boolean) {
+  const t = text.trim();
+  if (hasFile && t.length < 30) return true;
+  if (/^ssh\s/i.test(t) || /^[\w.-]+@[\w.-]+(:\d+)?$/.test(t)) return true;
+  const m = t.match(URL_RE);
+  return !!m && m[0].length >= t.length - 2;
+}
+
+async function systemPrompt(ctx: Ctx) {
+  const cats = await loadCategories();
+  const [s, c, mons] = await Promise.all([prisma.site.count(), prisma.content.count(), prisma.monitor.count()]);
+  const fmt = (k: "site" | "content") => cats.filter((x) => x.kind === k).slice(0, 60).map((x) => `${x.name}(${x.count})`).join("、") || "无";
+  return (
+    `你是「夜航书签」(Nocta) 的 AI 助手，可以调用工具直接操作这个自托管书签导航站。今天是 ${new Date().toISOString().slice(0, 10)}。\n` +
+    `现状：${s} 个站点、${c} 条收藏内容、${mons} 个监控。\n站点分类：${fmt("site")}\n收藏分类：${fmt("content")}\n` +
+    (ctx.attachment ? `用户在这条消息里附加了书签文件「${ctx.attachment.name ?? "bookmarks.html"}」，要导入就调用 import_bookmarks。\n` : "") +
+    `规则：\n- 提到某个书签 / 监控但没有 id 时，先用 search_items 或 monitor_status 找到 id，再操作。\n` +
+    `- 删除、恢复备份、批量导入、修改设置、超过 20 条的批量移动 / 置顶，工具会自动给用户弹出确认卡片；直接调用工具，不要先在文字里问用户要不要确认。\n` +
+    `- 粘贴网址：首页 / 裸域名加为站点，具体文章、视频、仓库页面加为收藏内容；SSH 字符串添加服务器监控（绝不索要密码）；API / health 地址添加 HTTP 监控。\n` +
+    `- 工具结果会以卡片形式显示给用户，回复只需一两句中文总结，不要重复列出卡片里的内容，不要编造没有调用过的结果。`
+  );
+}
+
+function jsonModePrompt(admin: boolean) {
+  const list = TOOLS.filter((t) => admin || t.guest).map((t) => `- ${t.name}：${t.description} 参数：${JSON.stringify((t.parameters as { properties?: unknown }).properties ?? {})}`).join("\n");
+  return `\n\n你不能直接调用函数，改为每次只输出一个 JSON 对象：\n调用工具：{"tool":"工具名","args":{...}}\n完成后回复用户：{"reply":"中文回复"}\n可用工具：\n${list}`;
+}
+
+const pickJSON = (s: string) => {
+  const a = s.indexOf("{"), b = s.lastIndexOf("}");
+  if (a < 0 || b <= a) return null;
+  try {
+    return JSON.parse(s.slice(a, b + 1)) as { tool?: string; args?: Record<string, unknown>; reply?: string; calls?: { tool: string; args?: Record<string, unknown> }[] };
+  } catch {
+    return null;
+  }
+};
+
+class Acc {
+  cards: AgentCard[] = [];
+  effects: AgentEffect[] = [];
+  confirm = false;
+  add(o: Out) {
+    if (o.cards) this.cards.push(...o.cards);
+    if (o.effects) this.effects.push(...o.effects);
+    if (o.confirm) this.confirm = true;
+  }
+}
+const forModel = (o: Out) => JSON.stringify(o.result ?? null).slice(0, 6000);
+
+async function toolsAgent(msgs: ChatMsg[], ctx: Ctx, acc: Acc): Promise<string | null> {
+  const tools = toolDefs(ctx.admin);
+  for (let step = 0; step < MAX_STEPS; step++) {
+    const r = await chatTools(msgs, tools);
+    if (r.unsupported) return null;
+    const m = r.message;
+    if (!m.tool_calls?.length) return (m.content ?? "").trim() || "好的。";
+    msgs.push({ role: "assistant", content: m.content ?? null, tool_calls: m.tool_calls });
+    for (const call of m.tool_calls) {
+      let args: Record<string, unknown> = {};
+      try {
+        args = JSON.parse(call.function.arguments || "{}");
+      } catch {
+        /* keep {} */
+      }
+      const out = await runTool(call.function.name, args, ctx);
+      acc.add(out);
+      msgs.push({ role: "tool", tool_call_id: call.id, content: forModel(out) });
+    }
+    if (acc.confirm) return (m.content ?? "").trim() || "请确认：";
+  }
+  return "已完成。";
+}
+
+async function jsonAgent(msgs: ChatMsg[], ctx: Ctx, acc: Acc): Promise<string> {
+  const plain = msgs.map((m) => ({ role: m.role === "tool" ? ("user" as const) : (m.role as "system" | "user" | "assistant"), content: String(m.content ?? "") }));
+  plain[0] = { ...plain[0], content: plain[0].content + jsonModePrompt(ctx.admin) };
+  for (let step = 0; step < MAX_STEPS; step++) {
+    const out = await chatRaw(plain);
+    const j = pickJSON(out);
+    if (!j) return out.trim().slice(0, 600) || "好的。";
+    const calls = j.calls?.length ? j.calls : j.tool ? [{ tool: j.tool, args: j.args }] : [];
+    if (!calls.length) return (j.reply ?? "").trim() || "好的。";
+    plain.push({ role: "assistant", content: JSON.stringify(j) });
+    const results: string[] = [];
+    for (const c of calls.slice(0, 4)) {
+      const o = await runTool(c.tool, c.args ?? {}, ctx);
+      acc.add(o);
+      results.push(`工具 ${c.tool} 的结果：${forModel(o)}`);
+    }
+    if (acc.confirm) return "请确认：";
+    plain.push({ role: "user", content: `${results.join("\n")}\n继续：需要的话再调用工具，否则输出 {"reply":"..."}` });
+  }
+  return "已完成。";
+}
+
+async function rulesReply(text: string, ctx: Ctx, acc: Acc): Promise<string> {
+  const plan = rulePlan(text, !!ctx.attachment) ?? { tool: "search_items", args: { query: searchTerms(text) || text } };
+  const o = await runTool(plan.tool, plan.args, ctx);
+  acc.add(o);
+  const r = o.result as Record<string, unknown> & { error?: string };
+  if (r?.error) return String(r.error);
+  switch (plan.tool) {
+    case "search_items": {
+      const n = acc.cards.reduce((k, c) => k + (c.type === "items" ? (c.sites?.length ?? 0) + (c.contents?.length ?? 0) + (c.monitors?.length ?? 0) : 0), 0);
+      const q = String(plan.args.query);
+      return n ? `找到 ${n} 条与「${q}」相关的记录：` : `没有找到与「${q}」相关的记录。`;
+    }
+    case "add_bookmark":
+      return r.added === "site" ? `已添加到「站点导航」：${r.name}${r.fetched === false ? "（没能读取页面信息）" : ""}` : `已收藏到「收藏内容」：${r.title}`;
+    case "add_monitor":
+      return r.added === "server" ? `已添加服务器：${r.name}\n在服务器上运行下面这一行安装探针：` : `已添加 HTTP 监控：${r.name}，每 ${r.interval} 秒检查一次`;
+    case "import_bookmarks":
+      return acc.confirm ? "请确认：" : `文件里的书签都已存在。`;
+    case "export_bookmarks":
+      return "书签已准备好：";
+    case "backup_now":
+      return "备份完成";
+    case "list_backups":
+      return "最近的备份：";
+    case "get_bookmarklet":
+      return "把它拖到浏览器书签栏，在任意网页点一下就能存到夜航：";
+    case "monitor_status": {
+      const s = (r as { summary?: { up: number; warn: number; down: number } }).summary;
+      return s ? `在线 ${s.up} · 告警 ${s.warn} · 离线 ${s.down}` : "";
+    }
+    case "summarize_url":
+      return "";
+    case "list_categories":
+      return "现有分类：";
+  }
+  return "好的。";
+}
 
 export async function POST(req: Request) {
-  const { message } = await body<{ message?: string }>(req);
-  const text = (message ?? "").trim().slice(0, 2000);
-  if (!text) return fail("说点什么吧");
+  const b = await body<{ message?: string; history?: Hist[]; attachment?: { token?: string; name?: string } }>(req);
+  const text = (b.message ?? "").trim().slice(0, 2000);
+  const hasFile = !!b.attachment?.token;
+  if (!text && !hasFile) return fail("说点什么吧");
   // same visibility rules as the rest of the app: private instances need a login, and visitors
   // never see monitors (hosts / IPs) unless PUBLIC_MONITORS is on
   if (!(await canView())) return fail("需要登录", 401);
   const admin = await isAdmin();
   const env = await getSettings();
-  const withMonitors = admin || env.publicMonitors;
-
-  // only the admin spends AI tokens; anonymous visitors get the rule-based planner
-  let plan = env.aiEnabled && admin ? await aiPlan(text) : null;
-  const rules = rulePlan(text);
-  // trust the rules for unambiguous inputs (SSH strings / bare URLs); otherwise prefer the AI
-  if (!plan || ((rules.action === "monitor_server" || rules.action === "monitor_http") && plan.action !== rules.action && !plan.host && !plan.url)) plan = rules;
-  if (plan.action === "monitor_server" && !plan.host) plan = rules.action === "monitor_server" ? rules : { ...plan, ...(parseSsh(text) ?? {}) };
-  if (["add_site", "add_content", "add_bookmark", "monitor_http"].includes(plan.action) && !plan.url) plan.url = rules.url;
-
-  const needsAdmin = !["search", "chat"].includes(plan.action);
-  if (needsAdmin && !admin) return json({ action: plan.action, reply: "添加和监控需要管理员权限，请先登录夜航后台。" });
-
+  const ctx: Ctx = { admin, publicMonitors: env.publicMonitors, attachment: hasFile && admin ? { token: String(b.attachment!.token), name: b.attachment?.name?.slice(0, 120) } : undefined };
+  const acc = new Acc();
+  let mode: AgentReply["mode"] = "rules";
+  let reply = "";
   try {
-    switch (plan.action) {
-      case "add_site":
-      case "add_content":
-      case "add_bookmark": {
-        if (!plan.url) break;
-        const force = plan.action === "add_site" ? "site" : plan.action === "add_content" ? "content" : undefined;
-        const r = await addByUrl(plan.url, force);
-        if (r.kind === "site") {
-          return json({ action: "add_site", reply: `已添加到「站点导航」：${r.site.name}${r.fetched ? "" : "（没能读取页面信息）"}`, created: { kind: "site", item: siteDTO(r.site) } });
-        }
-        const c = contentDTO(r.content);
-        return json({ action: "add_content", reply: `已收藏到「收藏内容」：${c.title}${c.tags.length ? `\n标签：${c.tags.join(" · ")}` : ""}${c.summary ? `\n${r.usedAi ? "AI 摘要" : "摘要"}：${c.summary}` : ""}`, created: { kind: "content", item: c } });
+    // only the admin spends AI tokens; visitors (and unambiguous inputs) get the rules
+    if (env.aiEnabled && admin && !unambiguous(text, hasFile)) {
+      const history = (Array.isArray(b.history) ? b.history : [])
+        .filter((h) => (h.role === "user" || h.role === "assistant") && typeof h.content === "string" && h.content.trim())
+        .slice(-10)
+        .map((h) => ({ role: h.role, content: h.content.slice(0, 1500) }));
+      const msgs: ChatMsg[] = [{ role: "system", content: await systemPrompt(ctx) }, ...history, { role: "user", content: text || "导入这个书签文件" }];
+      const viaTools = (await toolsUnsupported()) ? null : await toolsAgent(msgs, ctx, acc);
+      if (viaTools != null) {
+        mode = "tools";
+        reply = viaTools;
+      } else {
+        mode = "json";
+        reply = await jsonAgent(msgs, ctx, acc);
       }
-      case "monitor_http": {
-        if (!plan.url) break;
-        const u = normalizeUrl(plan.url);
-        if (!u) break;
-        const m = await createHttpMonitor({ url: u.toString(), name: plan.name, interval: plan.interval });
-        return json({ action: "monitor_http", reply: `已添加 HTTP 监控：${m.name}\n每 ${m.interval} 秒检查一次状态码、响应时间${u.protocol === "https:" ? "和 SSL 证书" : ""}。`, created: { kind: "monitor", item: monitorDTO(m, {}, true) } });
-      }
-      case "monitor_server": {
-        if (!plan.host) break;
-        const m = await createServerMonitor({ host: plan.host, port: plan.port, user: plan.user, name: plan.name, interval: plan.interval });
-        return json({
-          action: "monitor_server",
-          reply: `已添加服务器：${m.name}（${m.sshUser}@${m.host}:${m.port}）\n夜航不会保存任何密码。登录服务器后运行下面这一行安装探针，数据就会开始上报：`,
-          created: { kind: "monitor", item: monitorDTO(m, {}, true) },
-          install: true,
-        });
-      }
-      case "search": {
-        const q = searchTerms(plan.query || text) || plan.query || text;
-        const r = await search(q, withMonitors);
-        const n = r.sites.length + r.contents.length + r.monitors.length;
-        return json({ action: "search", reply: n ? `找到 ${n} 条与「${q}」相关的记录：` : `没有找到与「${q}」相关的记录。\n\n${HELP}`, results: r });
-      }
-      case "chat":
-        return json({ action: "chat", reply: plan.reply ? `${plan.reply}` : HELP });
+    } else {
+      reply = await rulesReply(text || "导入", ctx, acc);
     }
   } catch (e) {
-    return json({ action: plan.action, reply: `没能完成：${e instanceof Error ? e.message : String(e)}` });
+    console.warn("[nocta] assistant:", e instanceof Error ? e.message : e);
+    // the model failed mid-way: fall back to the rules for this message
+    if (!acc.cards.length && !acc.effects.length) {
+      mode = "rules";
+      reply = await rulesReply(text || "导入", ctx, acc).catch((x) => `没能完成：${x instanceof Error ? x.message : String(x)}`);
+    } else reply = `没能全部完成：${e instanceof Error ? e.message : String(e)}`;
   }
-  return json({ action: "chat", reply: HELP });
+  const out: AgentReply = { reply, cards: acc.cards, effects: acc.effects, mode };
+  return json(out);
 }

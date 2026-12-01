@@ -1,7 +1,11 @@
 name: docker
 
 # 每个架构都在 GitHub 原生运行器上编译（amd64: ubuntu-24.04，arm64: ubuntu-24.04-arm），
-# 不用 QEMU 模拟；最后合并成一个多架构镜像推到 GHCR。
+# 不用 QEMU 模拟；最后合并成一个多架构镜像推到 GHCR，再在两种架构上真实运行一次（smoke）。
+#
+# 一次推送 main = 构建一次镜像（latest + sha-xxxxxxx）。
+# 推送版本 tag（v0.5.0）时不再重新编译：等 main 那次构建出的 sha-xxxxxxx 镜像就绪后，
+# 直接给它加上 0.5.0 / 0.5 两个标签（tag 必须指向已经推送到 main 的提交）。
 
 on:
   push:
@@ -22,6 +26,7 @@ env:
 
 jobs:
   build:
+    if: github.ref_type != 'tag'
     strategy:
       fail-fast: false
       matrix:
@@ -73,6 +78,7 @@ jobs:
           retention-days: 1
 
   merge:
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-24.04
     needs: build
     steps:
@@ -96,8 +102,6 @@ jobs:
           images: ${{ env.IMAGE }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
             type=sha,format=short
 
       - name: Create multi-arch manifest
@@ -108,4 +112,101 @@ jobs:
             $(printf '${{ env.IMAGE }}@sha256:%s ' *)
 
       - name: Inspect
-        run: docker buildx imagetools inspect ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
+        run: docker buildx imagetools inspect ${{ env.IMAGE }}:sha-${GITHUB_SHA::7}
+
+  # 真实运行刚推送的镜像（两种架构各一次）：数据卷、健康检查、迁移、初始化码、初始化、重启后会话仍有效
+  smoke:
+    if: github.ref_type != 'tag'
+    needs: merge
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run the image
+        run: |
+          set -eu
+          img="$IMAGE:sha-${GITHUB_SHA::7}"
+          docker pull "$img"
+          docker image inspect "$img" --format 'arch={{.Architecture}}'
+          mkdir -p data
+          docker run -d --name nocta -p 3000:3000 -v "$PWD/data:/app/data" "$img"
+          wait_up() {
+            for i in $(seq 1 90); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' localhost:3000/api/health || true)
+              [ "$code" = 200 ] && return 0
+              sleep 2
+            done
+            docker logs nocta; echo "health never returned 200 (last: $code)"; return 1
+          }
+          wait_up
+          docker logs nocta 2>&1 | tee run.log
+          grep -Eq "migrations have been successfully applied|No pending migrations" run.log
+          test -s data/nocta.db
+          test -s data/secret.key
+          # first run: the setup page is reachable and asks for the code printed to the log
+          curl -fsS localhost:3000/setup | grep -q '初始化码'
+          code=$(sed -n 's/.*setup code: *\([A-Z0-9-]*\).*/\1/p' run.log | tail -1)
+          test -n "$code"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' -d '{"code":"AAAA-AAAA","password":"smoketest123"}' localhost:3000/api/setup)" = 403
+          curl -fsS -c jar -H 'content-type: application/json' -d "{\"code\":\"$code\",\"password\":\"smoketest123\"}" localhost:3000/api/setup
+          curl -fsS -b jar localhost:3000/api/settings > /dev/null
+          # default categories were created at start-up (= the schema is complete)
+          curl -fsS localhost:3000/api/items?kind=category | grep -q '常用'
+          # a restart keeps the data and the admin session, and prints no new setup code
+          since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          docker restart nocta
+          wait_up
+          curl -fsS -b jar localhost:3000/api/settings > /dev/null
+          curl -fsSL localhost:3000/setup | grep -q '管理员登录'
+          if docker logs --since "$since" nocta 2>&1 | grep -q 'setup code'; then echo "a setup code was printed after setup"; exit 1; fi
+          echo "smoke ${{ matrix.arch }} ok"
+
+      - name: Logs
+        if: always()
+        run: docker logs nocta 2>&1 | tail -80 || true
+
+  # 版本 tag：给 main 已构建的同一提交的镜像加 semver 标签，不重新编译
+  release-tags:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+
+      - name: Tag the image built from this commit
+        run: |
+          src="$IMAGE:sha-${GITHUB_SHA::7}"
+          for i in $(seq 1 60); do
+            docker buildx imagetools inspect "$src" > /dev/null 2>&1 && break
+            echo "waiting for $src (the main build of this commit)…"; sleep 30
+          done
+          docker buildx imagetools inspect "$src" > /dev/null
+          docker buildx imagetools create \
+            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            "$src"
+          docker buildx imagetools inspect "$IMAGE:${{ steps.meta.outputs.version }}"

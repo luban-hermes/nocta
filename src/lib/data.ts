@@ -6,6 +6,7 @@ import { isAdmin } from "./auth";
 import { alertOf, effectiveStatus } from "./monitor";
 import { splitTags } from "./utils";
 import { iconFileUrl } from "./iconver";
+import { coverUrl } from "./covers";
 import { createHash } from "node:crypto";
 import type { AdminData, AdminRow, AppData, CategoryDTO, ContentDTO, MonitorDTO, SiteDTO, Tick, Totals, Versions } from "./types";
 
@@ -36,6 +37,7 @@ export const contentDTO = (c: Content): ContentDTO => ({
   title: c.title,
   summary: c.summary,
   cover: c.cover,
+  coverSrc: c.coverFile ? coverUrl(c.coverFile) : c.cover,
   favicon: c.favicon,
   icon: iconUrl("content", c),
   iconCustom: c.iconCustom,

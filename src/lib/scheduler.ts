@@ -6,6 +6,8 @@ import { ensureDefaultCategories } from "./bookmarks";
 import { backfillIcons } from "./icons";
 import { runScheduledBackup } from "./backup";
 import { ensureSortGaps } from "./sortgaps";
+import { ensureSetupCode } from "./setupcode";
+import { backfillCovers } from "./covers";
 
 const TICK_MS = 5000;
 const CONCURRENCY = 6;
@@ -20,6 +22,7 @@ async function tick() {
   if (now - state.lastPrune > 3_600_000) {
     state.lastPrune = now;
     void backfillIcons();
+    void backfillCovers();
     const before = new Date(now - env.retentionDays * 86_400_000);
     await prisma.check.deleteMany({ where: { createdAt: { lt: before } } });
     await prisma.metric.deleteMany({ where: { createdAt: { lt: before } } });
@@ -47,6 +50,11 @@ export async function startScheduler() {
     console.warn("[nocta] NOCTA_RESET_PASSWORD: admin password cleared — open the site to set a new one, then remove the variable");
   }
   try {
+    await ensureSetupCode();
+  } catch (e) {
+    console.error("[nocta] could not prepare the setup code (did migrations run?)", e);
+  }
+  try {
     await ensureDefaultCategories();
   } catch (e) {
     console.error("[nocta] could not prepare default categories (did migrations run?)", e);
@@ -58,6 +66,8 @@ export async function startScheduler() {
   }
   // icons for bookmarks created before the icon cache existed (runs in the background)
   setTimeout(() => void backfillIcons(), 3000);
+  // v0.5.0: cover images of existing contents are cached locally in the background
+  setTimeout(() => void backfillCovers(), 6000);
   if (g.__noctaScheduler) return;
   const state = { running: new Set<string>(), lastPrune: 0, timer: undefined as unknown as NodeJS.Timeout };
   g.__noctaScheduler = state;

@@ -192,6 +192,18 @@ const g = globalThis as unknown as { __noctaIconJob?: Promise<void> | null };
 export function backfillIcons() {
   if (g.__noctaIconJob) return g.__noctaIconJob;
   g.__noctaIconJob = (async () => {
+    // v0.5.0: keep going in rounds of 400 until nothing is left (an import can add thousands at once)
+    for (let round = 0; round < 200; round++) if (!(await backfillRound())) break;
+  })()
+    .catch((e) => console.error("[nocta] icon backfill failed", e))
+    .finally(() => {
+      g.__noctaIconJob = null;
+    });
+  return g.__noctaIconJob;
+}
+
+async function backfillRound() {
+  {
     const stale = new Date(Date.now() - 3 * 86_400_000);
     const where = { iconFile: "", iconCustom: false, OR: [{ iconCheckedAt: null }, { iconCheckedAt: { lt: stale } }] };
     const [sites, contents] = await Promise.all([
@@ -222,10 +234,6 @@ export function backfillIcons() {
     };
     await Promise.all([worker(), worker(), worker()]);
     if (done) console.log(`[nocta] icon backfill: ${done} host(s) processed`);
-  })()
-    .catch((e) => console.error("[nocta] icon backfill failed", e))
-    .finally(() => {
-      g.__noctaIconJob = null;
-    });
-  return g.__noctaIconJob;
+    return sites.length === 400 || contents.length === 400;
+  }
 }

@@ -41,6 +41,8 @@ export interface ContentDTO {
   title: string;
   summary: string;
   cover: string;
+  /** what the card shows: the locally cached copy (/api/cover/…) or, until it is cached, the original URL (v0.5.0) */
+  coverSrc: string;
   favicon: string;
   icon: string;
   iconCustom: boolean;

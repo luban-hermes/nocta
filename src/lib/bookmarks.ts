@@ -4,7 +4,9 @@ import { prisma } from "./db";
 import { chatJSON } from "./ai";
 import { fetchMeta, type PageMeta } from "./metadata";
 import { refreshIcon } from "./icons";
-import { clip, domainOf, isBareDomain, joinTags, normalizeUrl } from "./utils";
+import { cacheCover } from "./covers";
+import { urlKey } from "./netscape";
+import { clip, domainOf, isBareDomain, joinTags, nameFromUrl, normalizeUrl } from "./utils";
 
 export const DEFAULT_CATEGORIES = {
   site: [
@@ -125,17 +127,18 @@ async function withIcon(kind: "site" | "content", id: string, meta?: PageMeta) {
   return Promise.race([job, new Promise<null>((res) => setTimeout(() => res(null), 7000))]);
 }
 
-export async function createSiteFromUrl(u: URL, opts: { name?: string; categoryId?: string } = {}) {
+export async function createSiteFromUrl(u: URL, opts: { name?: string; categoryId?: string; title?: string } = {}) {
   const meta = await fetchMeta(u.toString());
   const cats = await prisma.category.findMany({ where: { kind: "site" }, orderBy: { sort: "asc" } });
   const ai = await aiForSite(u, meta, cats);
   const cat = opts.categoryId ? cats.find((c) => c.id === opts.categoryId) ?? null : pickCat(cats, ai?.category, guessSiteCategory(u));
-  const brand = meta.siteName || meta.title.split(/\s[-|–—·]\s|[|｜]/)[0];
+  const brandOf = (t: string) => t.split(/\s[-|–—·]\s|[|｜]/)[0].trim();
+  const brand = meta.siteName || brandOf(meta.title) || brandOf(opts.title ?? "");
   const max = await prisma.site.aggregate({ _max: { sort: true } });
   const created = await prisma.site.create({
     data: {
       sort: (max._max.sort ?? 0) + 1024, // gaps leave room for single-row reorders (v0.4.0)
-      name: clip(opts.name || ai?.name || brand || domainOf(u.toString()), 40),
+      name: clip(opts.name || ai?.name || brand || nameFromUrl(u.toString()), 40),
       url: u.toString(),
       description: clip(ai?.description || meta.description || "", 200),
       favicon: meta.favicon,
@@ -146,7 +149,20 @@ export async function createSiteFromUrl(u: URL, opts: { name?: string; categoryI
   return { site, usedAi: !!ai, fetched: meta.ok };
 }
 
-export async function createContentFromUrl(u: URL, opts: { categoryId?: string } = {}) {
+/** when the page cannot be read: "GitHub · vercel/next.js" instead of the raw URL (v0.5.0) */
+export function titleFromUrl(u: URL) {
+  const segs = u.pathname.split("/").filter(Boolean).map((x) => {
+    try {
+      return decodeURIComponent(x);
+    } catch {
+      return x;
+    }
+  });
+  const tail = segs.slice(-2).join("/").replace(/\.(html?|php|aspx?)$/i, "");
+  return tail ? `${nameFromUrl(u.toString())} · ${clip(tail, 48)}` : nameFromUrl(u.toString());
+}
+
+export async function createContentFromUrl(u: URL, opts: { categoryId?: string; title?: string } = {}) {
   const meta = await fetchMeta(u.toString());
   const cats = await prisma.category.findMany({ where: { kind: "content" }, orderBy: { sort: "asc" } });
   const ai = await aiForContent(u, meta, cats);
@@ -159,7 +175,7 @@ export async function createContentFromUrl(u: URL, opts: { categoryId?: string }
     data: {
       sort: (min._min.sort ?? 1024) - 1024, // newest first; gaps leave room for single-row reorders (v0.4.0)
       url: u.toString(),
-      title: clip(ai?.title || meta.title || u.toString(), 200),
+      title: clip(ai?.title || meta.title || opts.title || titleFromUrl(u), 200),
       summary: clip(ai?.summary || ruleSummary(meta), 300),
       aiSummary: !!ai?.summary,
       cover: meta.image,
@@ -170,20 +186,39 @@ export async function createContentFromUrl(u: URL, opts: { categoryId?: string }
       categoryId: cat?.id ?? null,
     },
   });
+  if (created.cover) void cacheCover(created.id).catch(() => {});
   // the icon belongs to the site, so a content page uses the homepage's icon set unless the page itself declares some
   const content = (await withIcon("content", created.id, meta.icons?.length ? meta : undefined)) ?? created;
   return { content, usedAi: !!ai, fetched: meta.ok };
 }
 
 /** bare domain → 站点; URL with a path → 内容 */
-export async function addByUrl(raw: string, force?: "site" | "content") {
+export async function addByUrl(raw: string, force?: "site" | "content", hint: { title?: string; categoryId?: string } = {}) {
   const u = normalizeUrl(raw);
   if (!u) throw new Error("这不是一个有效的网址");
   const kind = force ?? (isBareDomain(u) ? "site" : "content");
+  const title = clip(hint.title ?? "", 200) || undefined;
   if (kind === "site") {
-    const r = await createSiteFromUrl(u);
+    const r = await createSiteFromUrl(u, { title, categoryId: hint.categoryId });
     return { kind: "site" as const, ...r };
   }
-  const r = await createContentFromUrl(u);
+  const r = await createContentFromUrl(u, { title, categoryId: hint.categoryId });
   return { kind: "content" as const, ...r };
+}
+
+/** an existing site (primary or backup link) or content with the same normalised URL (v0.5.0) */
+export async function findByUrl(raw: string): Promise<{ kind: "site"; id: string } | { kind: "content"; id: string } | null> {
+  const u = normalizeUrl(raw);
+  if (!u) return null;
+  const key = urlKey(u.toString());
+  const host = u.hostname.replace(/^www\./, "");
+  const [s, l, c] = await Promise.all([
+    prisma.site.findMany({ where: { url: { contains: host } }, select: { id: true, url: true } }),
+    prisma.siteLink.findMany({ where: { url: { contains: host } }, select: { siteId: true, url: true } }),
+    prisma.content.findMany({ where: { url: { contains: host } }, select: { id: true, url: true } }),
+  ]);
+  const site = s.find((x) => urlKey(x.url) === key)?.id ?? l.find((x) => urlKey(x.url) === key)?.siteId;
+  if (site) return { kind: "site", id: site };
+  const content = c.find((x) => urlKey(x.url) === key)?.id;
+  return content ? { kind: "content", id: content } : null;
 }

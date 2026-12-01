@@ -1,6 +1,6 @@
 "use client";
 import {
-  DndContext, DragOverlay, KeyboardSensor, MeasuringStrategy, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent, type DragStartEvent, type UniqueIdentifier,
+  DndContext, DragOverlay, KeyboardSensor, MeasuringStrategy, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors, type CollisionDetection, type DragEndEvent, type DragStartEvent, type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { restrictToHorizontalAxis, restrictToVerticalAxis } from "./sortable-modifiers";
 import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
@@ -38,8 +38,11 @@ export function SortList({
   axis,
   overlay,
   virtual,
+  group,
   children,
 }: {
+  /** items only trade places with items of the same group (v0.5.0: pinned cards stay above unpinned ones) */
+  group?: (id: string) => string | number | boolean;
   ids: string[];
   /** the list is virtualised: items mount while dragging (auto-scroll), so droppables are measured continuously */
   virtual?: boolean;
@@ -58,6 +61,16 @@ export function SortList({
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 7 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates, keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space", "Enter"] } }),
   );
+  const collision = useMemo<CollisionDetection>(
+    () =>
+      group
+        ? (args) => {
+            const g = group(String(args.active.id));
+            return closestCenter({ ...args, droppableContainers: args.droppableContainers.filter((c) => group(String(c.id)) === g) });
+          }
+        : closestCenter,
+    [group],
+  );
   if (!enabled) return <Enabled.Provider value={false}>{children}</Enabled.Provider>;
   const end = (e: DragEndEvent) => {
     dragState.active = false;
@@ -74,7 +87,7 @@ export function SortList({
     <Enabled.Provider value>
       <DndContext
         sensors={sensors}
-        collisionDetection={closestCenter}
+        collisionDetection={collision}
         measuring={virtual ? MEASURE_ALWAYS : undefined}
         modifiers={axis === "x" ? [restrictToHorizontalAxis] : axis === "y" ? [restrictToVerticalAxis] : undefined}
         onDragStart={(e: DragStartEvent) => {

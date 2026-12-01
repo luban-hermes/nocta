@@ -132,12 +132,13 @@ export const SiteCard = memo(function SiteCard({ site, index, handle, onMenu, me
 const TYPE_LABEL: Record<ContentDTO["type"], string> = { article: "文章", video: "视频", repo: "仓库", post: "帖子" };
 
 export function Cover({ c, className }: { c: ContentDTO; className?: string }) {
-  const { ref, broken, onError } = useImgFallback(c.cover);
+  const src = c.coverSrc ?? c.cover;
+  const { ref, broken, onError } = useImgFallback(src);
   return (
     <div className={cn("cover", className)} style={{ ["--ar" as string]: c.type === "video" ? "16/9" : "16/10" }}>
       <div className="fallback" />
-      {c.cover && !broken && <img ref={ref} src={c.cover} alt="" loading="lazy" draggable={false} referrerPolicy="no-referrer" onError={onError} />}
-      {(!c.cover || broken) && <span className="ctitle">{c.title.slice(0, 40)}</span>}
+      {src && !broken && <img ref={ref} src={src} alt="" loading="lazy" draggable={false} referrerPolicy="no-referrer" onError={onError} />}
+      {(!src || broken) && <span className="ctitle">{c.title.slice(0, 40)}</span>}
       {c.type === "video" && (
         <span className="play" aria-hidden="true">
           <PlayIcon />

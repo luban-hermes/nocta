@@ -19,6 +19,7 @@ import { Assistant } from "./Assistant";
 import { ArrowUpIcon, CatIcon, CopyIcon, EditIcon, ExternalIcon, LinkIcon, MoveIcon, OpenIcon, PinIcon, PinOffIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon } from "./Icons";
 import { probeAll, siteLinks } from "@/lib/linkprobe";
 import { VirtualGrid, VirtualMasonry, useEntrance } from "./ui/virtual";
+import type { AgentEffect } from "@/lib/agent-types";
 
 type Tab = "sites" | "contents" | "monitors";
 type RailItem = { id: string; name: string; icon: string; n: number; sortable?: boolean };
@@ -75,6 +76,10 @@ type MenuFor<T> = (item: T, x: number, y: number) => void;
 function SitesBlock({ sites, total, sortable, onReorder, menu, failover }: { sites: SiteDTO[]; total: number; sortable: boolean; onReorder: (ids: string[], moved: { id: string }) => void; menu: MenuFor<SiteDTO>; failover: boolean }) {
   const ent = useEntrance();
   const ids = useMemo(() => sites.map((s) => s.id), [sites]);
+  const group = useMemo(() => {
+    const pinned = new Set(sites.filter((s) => s.pinned).map((s) => s.id));
+    return (id: string) => pinned.has(id);
+  }, [sites]);
   const overlay = useCallback((id: string) => {
     const s = sites.find((x) => x.id === id);
     return s ? <SiteCard site={s} index={0} overlay /> : null;
@@ -88,7 +93,7 @@ function SitesBlock({ sites, total, sortable, onReorder, menu, failover }: { sit
     [ent, menu, failover],
   );
   return (
-    <SortList virtual ids={ids} enabled={sortable} onReorder={onReorder} overlay={overlay}>
+    <SortList virtual ids={ids} enabled={sortable} onReorder={onReorder} overlay={overlay} group={group}>
       <VirtualGrid items={sites} total={total} render={render} />
     </SortList>
   );
@@ -97,6 +102,10 @@ function SitesBlock({ sites, total, sortable, onReorder, menu, failover }: { sit
 function ContentsBlock({ contents, sortable, onReorder, menu, open, jump }: { contents: ContentDTO[]; sortable: boolean; onReorder: (ids: string[], moved: { id: string }) => void; menu: MenuFor<ContentDTO>; open: (c: ContentDTO) => void; jump: { id: string; n: number } | null }) {
   const ent = useEntrance();
   const ids = useMemo(() => contents.map((c) => c.id), [contents]);
+  const group = useMemo(() => {
+    const pinned = new Set(contents.filter((c) => c.pinned).map((c) => c.id));
+    return (id: string) => pinned.has(id);
+  }, [contents]);
   const overlay = useCallback((id: string) => {
     const c = contents.find((x) => x.id === id);
     return c ? <ContentCard c={c} index={0} overlay /> : null;
@@ -110,7 +119,7 @@ function ContentsBlock({ contents, sortable, onReorder, menu, open, jump }: { co
     [ent, menu, open],
   );
   return (
-    <SortList virtual ids={ids} enabled={sortable} onReorder={onReorder} overlay={overlay}>
+    <SortList virtual ids={ids} enabled={sortable} onReorder={onReorder} overlay={overlay} group={group}>
       <VirtualMasonry items={contents} jump={jump} render={render} />
     </SortList>
   );
@@ -385,6 +394,27 @@ function App({ initial }: { initial: AppData }) {
   const putContent = useCallback((c: ContentDTO) => setData((d) => ({ ...d, contents: upsert(d.contents, c, cmpContent) })), []);
   const dropItem = useCallback((kind: "site" | "content", id: string) => setData((d) => (kind === "site" ? { ...d, sites: d.sites.filter((x) => x.id !== id) } : { ...d, contents: d.contents.filter((x) => x.id !== id) })), []);
 
+  /** AI 助手 (v0.5.0): apply what a tool changed, in place (no full reload) */
+  const applyEffects = useCallback(
+    (effects: AgentEffect[]) => {
+      for (const e of effects) {
+        if (e.type === "site") putSite(e.item);
+        else if (e.type === "content") {
+          if (!dataRef.current.partial?.contents) putContent(e.item);
+        } else if (e.type === "monitor") setData((d) => ({ ...d, monitors: d.monitors.some((m) => m.id === e.item.id) ? d.monitors.map((m) => (m.id === e.item.id ? e.item : m)) : [...d.monitors, e.item] }));
+        else if (e.type === "remove") {
+          const gone = new Set(e.ids);
+          setData((d) => (e.kind === "site" ? { ...d, sites: d.sites.filter((x) => !gone.has(x.id)) } : e.kind === "content" ? { ...d, contents: d.contents.filter((x) => !gone.has(x.id)) } : { ...d, monitors: d.monitors.filter((x) => !gone.has(x.id)) }));
+        } else if (e.type === "categories") setData((d) => ({ ...d, categories: e.items }));
+        else if (e.type === "reload") {
+          for (const k of e.lists) void loadList(k);
+        } else if (e.type === "flags") setData((d) => ({ ...d, ...(e.siteFailover != null ? { siteFailover: e.siteFailover } : {}) }));
+      }
+      if (effects.some((e) => e.type !== "reload")) adopt();
+    },
+    [adopt, loadList, putContent, putSite],
+  );
+
   /* ---------- context menu ---------- */
   const act = async <R,>(fn: () => Promise<R>, ok: string, apply?: (r: R) => void) => {
     try {
@@ -613,7 +643,7 @@ function App({ initial }: { initial: AppData }) {
       <Drawer target={drawer} data={data} onClose={() => setDrawer(null)} refresh={refresh} />
       <CommandPalette open={palette} onClose={() => setPalette(false)} monitors={data.monitors} onOpenItem={openItem} />
       {admin && <AddDialog open={adding} onClose={() => setAdding(false)} refresh={refresh} onAdded={onAdded} aiEnabled={data.aiEnabled} />}
-      <Assistant open={chat} setOpen={setChat} admin={admin} aiEnabled={data.aiEnabled} refresh={refresh} onOpenItem={openItem} />
+      <Assistant open={chat} setOpen={setChat} admin={admin} aiEnabled={data.aiEnabled} onEffects={applyEffects} onOpenItem={openItem} />
     </>
   );
 }

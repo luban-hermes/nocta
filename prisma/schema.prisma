@@ -73,6 +73,9 @@ model Content {
   title      String
   summary    String    @default("")
   cover      String    @default("")
+  /// v0.5.0: cached copy of `cover` in <data>/covers (c_<sha1 of the URL>.<ext>); "" = not cached → hot-link
+  coverFile      String    @default("")
+  coverCheckedAt DateTime?
   favicon    String    @default("")
   iconFile      String    @default("")
   iconCustom    Boolean   @default(false)

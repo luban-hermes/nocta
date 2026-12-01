@@ -10,6 +10,7 @@ import { createGzip, gunzipSync } from "node:zlib";
 import { prisma } from "./db";
 import { iconsDir } from "./icons";
 import { iconChanged } from "./iconver";
+import { COVER_RE, backfillCovers, coversDir } from "./covers";
 import { ensureSortGaps } from "./sortgaps";
 import { DEFS, getInternal, getSettings, saveSettings, setInternal, type SettingKey, type Settings } from "./settings";
 
@@ -21,7 +22,7 @@ import { DEFS, getInternal, getSettings, saveSettings, setInternal, type Setting
  */
 
 export const FORMAT = "nocta-backup";
-const VERSION = 2; // v2 (batch-2): + siteLinks
+const VERSION = 3; // v2 (batch-2): + siteLinks; v3 (v0.5.0): + Content.coverFile and the cached cover files
 const NAME_RE = /nocta-backup-\d{8}-\d{6}(?:-[a-z-]+)?\.json\.gz$/;
 
 /** settings that travel with a backup (connection details for the backup target itself stay as they are) */
@@ -96,6 +97,7 @@ type Dump = {
   settings: Partial<Record<SettingKey, unknown>>;
   data: { categories: unknown[]; sites: unknown[]; siteLinks?: unknown[]; contents: unknown[]; monitors: unknown[]; checks: unknown[]; metrics: unknown[] };
   icons: Record<string, string>;
+  covers?: Record<string, string>;
 };
 
 /*
@@ -121,6 +123,7 @@ export async function* dumpChunks(): AsyncGenerator<string> {
   const head = { format: FORMAT, version: VERSION, createdAt: new Date().toISOString(), settings: Object.fromEntries(PORTABLE.map((k) => [k, s[k]])) };
   yield JSON.stringify(head).slice(0, -1) + ',"data":{';
   const used = new Set<string>();
+  const usedCovers = new Set<string>();
   for (let t = 0; t < TABLES.length; t++) {
     const [name, model] = TABLES[t];
     yield `${t ? "," : ""}${JSON.stringify(name)}:[`;
@@ -132,6 +135,8 @@ export async function* dumpChunks(): AsyncGenerator<string> {
       for (const r of rows) {
         const icon = (r as { iconFile?: string }).iconFile;
         if ((name === "sites" || name === "contents") && icon) used.add(icon);
+        const cover = (r as { coverFile?: string }).coverFile;
+        if (name === "contents" && cover) usedCovers.add(cover);
         part += (first ? "" : ",") + JSON.stringify(r);
         first = false;
       }
@@ -148,6 +153,14 @@ export async function* dumpChunks(): AsyncGenerator<string> {
     const b64 = (await readFile(path.join(iconsDir(), f))).toString("base64");
     yield `${firstIcon ? "" : ","}${JSON.stringify(f)}:${JSON.stringify(b64)}`;
     firstIcon = false;
+  }
+  yield '},"covers":{';
+  let firstCover = true;
+  for (const f of await readdir(coversDir()).catch(() => [] as string[])) {
+    if (!usedCovers.has(f)) continue;
+    const b64 = (await readFile(path.join(coversDir(), f))).toString("base64");
+    yield `${firstCover ? "" : ","}${JSON.stringify(f)}:${JSON.stringify(b64)}`;
+    firstCover = false;
   }
   yield "}}";
 }
@@ -294,7 +307,7 @@ export async function restoreBackup(key: string) {
       await chunk(dates(d.categories, ["createdAt"]), (p) => tx.category.createMany({ data: p as never }));
       await chunk(dates(d.sites, ["createdAt", "updatedAt", "iconCheckedAt"]), (p) => tx.site.createMany({ data: p as never }));
       await chunk(dates(siteLinks, ["createdAt"]), (p) => tx.siteLink.createMany({ data: p as never }));
-      await chunk(dates(d.contents, ["createdAt", "updatedAt", "iconCheckedAt"]), (p) => tx.content.createMany({ data: p as never }));
+      await chunk(dates(d.contents, ["createdAt", "updatedAt", "iconCheckedAt", "coverCheckedAt"]), (p) => tx.content.createMany({ data: p as never }));
       await chunk(dates(d.monitors, ["sslExpiresAt", "lastCheckedAt", "lastReportAt", "createdAt", "updatedAt"]), (p) => tx.monitor.createMany({ data: p as never }));
       await chunk(dates(d.checks, ["createdAt"]), (p) => tx.check.createMany({ data: p as never }));
       await chunk(dates(d.metrics, ["createdAt"]), (p) => tx.metric.createMany({ data: p as never }));
@@ -303,9 +316,11 @@ export async function restoreBackup(key: string) {
   );
   for (const [f, b64] of Object.entries(dump.icons ?? {})) if (/^[hu]_[\w.-]+$/.test(f)) await writeFile(path.join(iconsDir(), f), Buffer.from(b64, "base64"));
   iconChanged();
+  for (const [f, b64] of Object.entries(dump.covers ?? {})) if (COVER_RE.test(f)) await writeFile(path.join(coversDir(), f), Buffer.from(b64, "base64"));
   const portable = Object.fromEntries(Object.entries(dump.settings ?? {}).filter(([k]) => (PORTABLE as string[]).includes(k) && k in DEFS));
   if (Object.keys(portable).length) await saveSettings(portable);
   await ensureSortGaps().catch(() => {});
+  void backfillCovers();
   console.log(`[nocta] restored ${key}`, stats);
   return stats;
 }

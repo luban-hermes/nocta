@@ -4,6 +4,7 @@ import { contentDTO } from "@/lib/data";
 import { body, fail, json } from "@/lib/http";
 import { joinTags } from "@/lib/utils";
 import { removeIconFile } from "@/lib/icons";
+import { cacheCover } from "@/lib/covers";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -18,11 +19,22 @@ export async function PATCH(req: Request, { params }: Ctx) {
   if (b.tags != null) data.tags = joinTags(b.tags);
   if (b.note != null) data.note = b.note.slice(0, 5000);
   if (b.read != null) data.read = !!b.read;
-  if (b.cover != null) data.cover = b.cover.slice(0, 1000);
+  const newCover = b.cover != null && b.cover.slice(0, 1000) !== (await prisma.content.findUnique({ where: { id }, select: { cover: true } }))?.cover;
+  if (b.cover != null && newCover) {
+    data.cover = b.cover.slice(0, 1000);
+    data.coverFile = "";
+    data.coverCheckedAt = null;
+  }
   if (b.categoryId !== undefined) data.categoryId = b.categoryId || null;
   if (b.pinned != null) data.pinned = !!b.pinned;
-  const c = await prisma.content.update({ where: { id }, data }).catch(() => null);
-  return c ? json(contentDTO(c)) : fail("内容不存在", 404);
+  let c = await prisma.content.update({ where: { id }, data }).catch(() => null);
+  if (!c) return fail("内容不存在", 404);
+  // a new cover: try to cache it right away (bounded), otherwise the card hot-links it until the backfill does
+  if (newCover && c.cover) {
+    await Promise.race([cacheCover(id), new Promise((r) => setTimeout(r, 4000))]).catch(() => {});
+    c = (await prisma.content.findUnique({ where: { id } })) ?? c;
+  }
+  return json(contentDTO(c));
 }
 
 export async function DELETE(_req: Request, { params }: Ctx) {

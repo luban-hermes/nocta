@@ -6,7 +6,9 @@ import { Button } from "./ui/button";
 import { Input, Select, Switch, type SelectOption } from "./ui/input";
 import { useDialog } from "./ui/dialog";
 import { useToast } from "./ui/toast";
-import { CloudIcon, KeyIcon, LogoutIcon, RefreshIcon, RestoreIcon, ShieldIcon, SparkIcon } from "./Icons";
+import { CloudIcon, FileUpIcon, KeyIcon, LogoutIcon, RefreshIcon, RestoreIcon, ShieldIcon, SparkIcon, SwapIcon } from "./Icons";
+import { BookmarkletLink, ImportPreviewView, uploadBookmarks, useImport, type ImportPreview } from "./ImportFlow";
+import { useRef } from "react";
 import { motion } from "framer-motion";
 
 /* 夜航后台 → 系统设置: every runtime option lives in the database (item 4) + S3 backups (item 5).
@@ -74,6 +76,7 @@ export const SETTING_TABS = [
   { id: "ai", label: "AI", icon: <SparkIcon /> },
   { id: "monitor", label: "服务监控", icon: <RefreshIcon /> },
   { id: "backup", label: "备份", icon: <CloudIcon /> },
+  { id: "data", label: "导入导出", icon: <SwapIcon /> },
   { id: "account", label: "账号", icon: <KeyIcon /> },
 ] as const;
 export type SettingTab = (typeof SETTING_TABS)[number]["id"];
@@ -318,6 +321,8 @@ export function SettingsPanel({ tab, onTab }: { tab: SettingTab; onTab: (t: Sett
       </Panel>
       )}
 
+      {tab === "data" && <DataPane />}
+
       {tab === "account" && (
       <>
       <Panel icon={<KeyIcon />} title="管理员密码">
@@ -352,5 +357,45 @@ export function SettingsPanel({ tab, onTab }: { tab: SettingTab; onTab: (t: Sett
       )}
       </motion.div>
     </div>
+  );
+}
+
+/** 设置 → 导入导出 (v0.5.0): browser bookmark import / export, the 书签小工具 */
+function DataPane() {
+  const toast = useToast();
+  const file = useRef<HTMLInputElement>(null);
+  const [p, setP] = useState<ImportPreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const imp = useImport((j) => toast(`已导入 ${j.created.sites + j.created.contents} 条书签`));
+  const pick = async (f: File | undefined) => {
+    if (!f) return;
+    setBusy(true);
+    setErr("");
+    setP(null);
+    try {
+      setP(await uploadBookmarks(f));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "无法读取文件");
+    } finally {
+      setBusy(false);
+      if (file.current) file.current.value = "";
+    }
+  };
+  return (
+    <Panel icon={<SwapIcon />} title="导入导出">
+      <Row title="导入浏览器书签" desc="Chrome、Edge、Firefox、Safari 导出的 HTML">
+        <input ref={file} type="file" accept=".html,.htm,text/html" hidden onChange={(e) => void pick(e.target.files?.[0])} aria-label="书签文件" />
+        <Button loading={busy} onClick={() => file.current?.click()}><FileUpIcon /> 选择文件</Button>
+      </Row>
+      {err && <p className="set-note bad">{err}</p>}
+      {p && <div className="set-imp"><ImportPreviewView p={p} job={imp.job} err={imp.err} onStart={(ai) => void imp.start(p.token, ai)} onCancel={() => setP(null)} /></div>}
+      <Row title="导出书签">
+        <a className="btn" href="/api/export/bookmarks" download>导出 HTML</a>
+      </Row>
+      <Row title="书签小工具" desc="拖到浏览器书签栏">
+        <BookmarkletLink />
+      </Row>
+    </Panel>
   );
 }
