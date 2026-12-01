@@ -154,7 +154,6 @@ jobs:
           docker logs nocta 2>&1 | tee run.log
           grep -Eq "migrations have been successfully applied|No pending migrations" run.log
           test -s data/nocta.db
-          test -s data/secret.key
           # first run: the setup page is reachable and asks for the code printed to the log
           curl -fsS localhost:3000/setup | grep -q '初始化码'
           code=$(sed -n 's/.*setup code: *\([A-Z0-9-]*\).*/\1/p' run.log | tail -1)
@@ -162,6 +161,8 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' -d '{"code":"AAAA-AAAA","password":"smoketest123"}' localhost:3000/api/setup)" = 403
           curl -fsS -c jar -H 'content-type: application/json' -d "{\"code\":\"$code\",\"password\":\"smoketest123\"}" localhost:3000/api/setup
           curl -fsS -b jar localhost:3000/api/settings > /dev/null
+          # the encryption key is created on first use (setting the password), not at start-up
+          test -s data/secret.key
           # default categories were created at start-up (= the schema is complete)
           curl -fsS localhost:3000/api/items?kind=category | grep -q '常用'
           # a restart keeps the data and the admin session, and prints no new setup code
