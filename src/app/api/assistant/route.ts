@@ -71,10 +71,13 @@ function rulePlan(text: string, hasFile: boolean): { tool: string; args: Record<
 /** inputs the rules handle exactly the same way the model would (a bare URL / SSH string / monitor request / attached file) */
 function unambiguous(text: string, hasFile: boolean) {
   const t = text.trim();
-  if (hasFile && t.length < 30) return true;
+  if (hasFile && !t) return true;
   if (/^ssh\s/i.test(t) || /^[\w.-]+@[\w.-]+(:\d+)?$/.test(t)) return true;
   const m = t.match(URL_RE);
-  return !!m && m[0].length >= t.length - 2;
+  if (!m) return false;
+  // one URL plus at most a short verb: "监控 https://…", "收藏 https://…", "https://… 加到站点"
+  const rest = t.replace(m[0], "").replace(/[\s,，。:：]/g, "");
+  return !rest || /^(请|帮我)?(监控|监测|收藏|添加|加入|保存|存一下|稍后读|加到站点|加到导航|作为站点|每\d+(秒|分钟)(检查一次)?)+$/.test(rest);
 }
 
 async function systemPrompt(ctx: Ctx) {
@@ -107,14 +110,36 @@ const pickJSON = (s: string) => {
   }
 };
 
+const LOOKUPS = new Set(["search_items", "monitor_status", "list_categories"]);
 class Acc {
-  cards: AgentCard[] = [];
+  private list: { tool: string; card: AgentCard }[] = [];
   effects: AgentEffect[] = [];
   confirm = false;
-  add(o: Out) {
-    if (o.cards) this.cards.push(...o.cards);
+  add(o: Out, tool = "") {
+    for (const card of o.cards ?? []) this.list.push({ tool, card });
     if (o.effects) this.effects.push(...o.effects);
     if (o.confirm) this.confirm = true;
+  }
+  /**
+   * what the chat shows: when the turn changed something (or asks to confirm), the lookups the model made on the
+   * way are dropped; a bookmark that several tools touched is shown once, in its final state
+   */
+  get cards(): AgentCard[] {
+    const acted = this.effects.length > 0 || this.confirm || this.list.some((x) => !LOOKUPS.has(x.tool) && x.card.type !== "items");
+    const keep = this.list.filter((x) => !(acted && LOOKUPS.has(x.tool) && this.list.some((y) => !LOOKUPS.has(y.tool))));
+    const last = new Map<string, number>();
+    keep.forEach((x, i) => {
+      if (x.card.type !== "items") return;
+      for (const it of [...(x.card.sites ?? []), ...(x.card.contents ?? []), ...(x.card.monitors ?? [])]) last.set(it.id, i);
+    });
+    return keep
+      .map((x, i) => {
+        if (x.card.type !== "items") return x.card;
+        const c = x.card;
+        const mine = <T extends { id: string }>(l?: T[]) => l?.filter((it) => last.get(it.id) === i);
+        return { ...c, sites: mine(c.sites), contents: mine(c.contents), monitors: mine(c.monitors) };
+      })
+      .filter((c) => c.type !== "items" || (c.sites?.length ?? 0) + (c.contents?.length ?? 0) + (c.monitors?.length ?? 0) > 0);
   }
 }
 const forModel = (o: Out) => JSON.stringify(o.result ?? null).slice(0, 6000);
@@ -135,7 +160,7 @@ async function toolsAgent(msgs: ChatMsg[], ctx: Ctx, acc: Acc): Promise<string |
         /* keep {} */
       }
       const out = await runTool(call.function.name, args, ctx);
-      acc.add(out);
+      acc.add(out, call.function.name);
       msgs.push({ role: "tool", tool_call_id: call.id, content: forModel(out) });
     }
     if (acc.confirm) return (m.content ?? "").trim() || "请确认：";
@@ -156,7 +181,7 @@ async function jsonAgent(msgs: ChatMsg[], ctx: Ctx, acc: Acc): Promise<string> {
     const results: string[] = [];
     for (const c of calls.slice(0, 4)) {
       const o = await runTool(c.tool, c.args ?? {}, ctx);
-      acc.add(o);
+      acc.add(o, c.tool);
       results.push(`工具 ${c.tool} 的结果：${forModel(o)}`);
     }
     if (acc.confirm) return "请确认：";
@@ -168,7 +193,7 @@ async function jsonAgent(msgs: ChatMsg[], ctx: Ctx, acc: Acc): Promise<string> {
 async function rulesReply(text: string, ctx: Ctx, acc: Acc): Promise<string> {
   const plan = rulePlan(text, !!ctx.attachment) ?? { tool: "search_items", args: { query: searchTerms(text) || text } };
   const o = await runTool(plan.tool, plan.args, ctx);
-  acc.add(o);
+  acc.add(o, plan.tool);
   const r = o.result as Record<string, unknown> & { error?: string };
   if (r?.error) return String(r.error);
   switch (plan.tool) {

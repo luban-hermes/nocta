@@ -20,7 +20,7 @@ export function iconVersion(file: string) {
   let v = m.get(file);
   if (v === undefined) {
     try {
-      v = Math.round(statSync(path.join(dir(), path.basename(file))).mtimeMs).toString(36);
+      v = Math.round(statSync(path.join(/*turbopackIgnore: true*/ dir(), path.basename(file))).mtimeMs).toString(36);
     } catch {
       v = "0";
     }
@@ -38,7 +38,7 @@ export function iconContentHash(file: string) {
   let h = m.get(file);
   if (h === undefined) {
     try {
-      h = createHash("sha1").update(readFileSync(path.join(dir(), path.basename(file)))).digest("hex");
+      h = createHash("sha1").update(readFileSync(path.join(/*turbopackIgnore: true*/ dir(), path.basename(file)))).digest("hex");
     } catch {
       h = "";
     }

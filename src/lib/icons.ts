@@ -124,9 +124,9 @@ export async function discoverIcon(pageUrl: string, meta?: Partial<PageMeta>, ex
 
 async function writeIcon(name: string, buf: Buffer) {
   const dir = iconsDir();
-  const tmp = path.join(dir, `.${name}.${randomBytes(4).toString("hex")}`);
+  const tmp = path.join(/*turbopackIgnore: true*/ dir, `.${name}.${randomBytes(4).toString("hex")}`);
   await writeFile(tmp, buf);
-  await rename(tmp, path.join(dir, name));
+  await rename(tmp, path.join(/*turbopackIgnore: true*/ dir, name));
   iconChanged(name);
   return name;
 }
@@ -156,14 +156,14 @@ export async function fetchCustomIcon(id: string, url: string) {
 
 export async function removeIconFile(name: string) {
   if (!name.startsWith("u_")) return; // host files are shared
-  await unlink(path.join(iconsDir(), path.basename(name))).catch(() => {});
+  await unlink(path.join(/*turbopackIgnore: true*/ iconsDir(), path.basename(name))).catch(() => {});
   iconChanged(name);
 }
 
 export async function readIcon(name: string) {
   const safe = path.basename(name);
   if (!safe || safe !== name) return null;
-  const buf = await readFile(path.join(iconsDir(), safe)).catch(() => null);
+  const buf = await readFile(path.join(/*turbopackIgnore: true*/ iconsDir(), safe)).catch(() => null);
   if (!buf) return null;
   const ext = safe.split(".").pop() as ImgInfo["ext"];
   return { buf, type: MIME[ext] ?? "application/octet-stream" };

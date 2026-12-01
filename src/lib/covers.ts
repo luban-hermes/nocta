@@ -32,7 +32,7 @@ export async function fetchCover(url: string): Promise<string> {
   const dir = coversDir();
   const b = base(url);
   for (const ext of [...OK_EXT, "avif"]) {
-    if (await stat(path.join(dir, `${b}.${ext}`)).then(() => true, () => false)) return `${b}.${ext}`;
+    if (await stat(path.join(/*turbopackIgnore: true*/ dir, `${b}.${ext}`)).then(() => true, () => false)) return `${b}.${ext}`;
   }
   try {
     const r = await safeFetch(url, { timeoutMs: 10000, maxBytes: MAX + 1, headers: { accept: "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8", "user-agent": UA, referer: new URL(url).origin + "/" } });
@@ -43,9 +43,9 @@ export async function fetchCover(url: string): Promise<string> {
     const ext = isAvif(r.buf) ? "avif" : info && OK_EXT.includes(info.ext) ? info.ext : null;
     if (!ext) return "";
     const name = `${b}.${ext}`;
-    const tmp = path.join(dir, `.${name}.${randomBytes(4).toString("hex")}`);
+    const tmp = path.join(/*turbopackIgnore: true*/ dir, `.${name}.${randomBytes(4).toString("hex")}`);
     await writeFile(tmp, r.buf);
-    await rename(tmp, path.join(dir, name));
+    await rename(tmp, path.join(/*turbopackIgnore: true*/ dir, name));
     return name;
   } catch {
     return "";
@@ -103,5 +103,5 @@ export function backfillCovers() {
 /** delete cover files no content points at any more */
 export async function pruneCovers() {
   const used = new Set((await prisma.$queryRawUnsafe<{ f: string }[]>(`SELECT DISTINCT coverFile AS f FROM Content WHERE coverFile <> ''`)).map((r) => r.f));
-  for (const f of await readdir(coversDir()).catch(() => [] as string[])) if (COVER_RE.test(f) && !used.has(f)) await unlink(path.join(coversDir(), f)).catch(() => {});
+  for (const f of await readdir(coversDir()).catch(() => [] as string[])) if (COVER_RE.test(f) && !used.has(f)) await unlink(path.join(/*turbopackIgnore: true*/ coversDir(), f)).catch(() => {});
 }

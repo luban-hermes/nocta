@@ -4,7 +4,7 @@ import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type Po
 import type { ContentDTO, MonitorDTO, SiteDTO, Tick } from "@/lib/types";
 import { ago, fmtRate } from "@/lib/client";
 import { cn } from "@/lib/utils";
-import { ArrowDownIcon, ArrowUpIcon, PinIcon, PlayIcon, SparkIcon, WarnIcon } from "./Icons";
+import { ArrowDownIcon, ArrowUpIcon, OpenIcon, PinIcon, PlayIcon, SparkIcon, WarnIcon } from "./Icons";
 import { cancelDrag, useLongPress } from "./ui/context-menu";
 import { mergeHandlers, type HandleProps } from "./ui/sortable";
 import { linkState, openSite, siteLinks, useProbes, watchLinks } from "@/lib/linkprobe";
@@ -24,10 +24,11 @@ function useImgFallback(src?: string) {
 
 export function Tile({ src, name, size, eager }: { src?: string; name: string; size?: "sm" | "xs" | "lg"; /** already decoded (⌘K rows): paint it in the same frame as the row */ eager?: boolean }) {
   const { ref, broken, onError } = useImgFallback(src);
-  const letter = (name.trim()[0] ?? "?").toUpperCase();
+  // v0.5.0: no letter placeholders — a neutral globe when no icon could be fetched
+  void name;
   return (
     <span className={cn("tile", size, src && !broken && "has-img")}>
-      {src && !broken ? <img ref={ref} src={src} alt="" loading={eager ? "eager" : "lazy"} decoding={eager ? "sync" : "async"} draggable={false} onError={onError} /> : <span className="tl">{letter}</span>}
+      {src && !broken ? <img ref={ref} src={src} alt="" loading={eager ? "eager" : "lazy"} decoding={eager ? "sync" : "async"} draggable={false} onError={onError} /> : <span className="tl"><OpenIcon size={size === "sm" || size === "xs" ? 14 : size === "lg" ? 30 : 24} strokeWidth={1.6} /></span>}
     </span>
   );
 }

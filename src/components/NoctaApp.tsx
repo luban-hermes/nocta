@@ -22,7 +22,7 @@ import { VirtualGrid, VirtualMasonry, useEntrance } from "./ui/virtual";
 import type { AgentEffect } from "@/lib/agent-types";
 
 type Tab = "sites" | "contents" | "monitors";
-type RailItem = { id: string; name: string; icon: string; n: number; sortable?: boolean };
+type RailItem = { id: string; name: string; icon: string; n: number; sortable?: boolean; /** shown on phones instead of `name` (v0.5.0: all four monitor chips fit at 375 px) */ short?: string };
 
 export function BrandOrb() {
   return (
@@ -297,7 +297,7 @@ function App({ initial }: { initial: AppData }) {
     return [
       { id: "all", name: "全部", icon: "layers", n: ms.length },
       { id: "server", name: "服务器", icon: "server", n: ms.filter((m) => m.kind === "server").length },
-      { id: "http", name: "API · 服务", icon: "globe", n: ms.filter((m) => m.kind === "http").length },
+      { id: "http", name: "API · 服务", short: "API", icon: "globe", n: ms.filter((m) => m.kind === "http").length },
       { id: "bad", name: "异常", icon: "triangle-alert", n: ms.filter((m) => m.status === "down" || m.status === "warn").length },
     ];
   }, [tab, data.sites, data.contents, data.monitors, siteCats, contentCats, sitesLoaded, contentsLoaded, nSites, nContents, totals]);
@@ -532,7 +532,7 @@ function App({ initial }: { initial: AppData }) {
     <button {...h} key={r.id} className={cn("rail-item", current === r.id && "on")} onClick={() => pickCat(r.id)} aria-current={current === r.id}>
       {current === r.id && <motion.span layoutId={`rail-${tab}`} className="rail-hl" transition={{ type: "spring", stiffness: 420, damping: 36 }} />}
       <span className="ri" aria-hidden="true"><CatIcon name={r.icon} /></span>
-      <span className="rn">{r.name}</span>
+      <span className="rn">{r.short ? <><span className="rn-l">{r.name}</span><span className="rn-s">{r.short}</span></> : r.name}</span>
       <span className="n">{r.n}</span>
     </button>
   );

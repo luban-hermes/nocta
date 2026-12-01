@@ -72,8 +72,9 @@ async function matchItems(kind: "site" | "content" | undefined, q: string, limit
   const query = like(q);
   const cats = await prisma.category.findMany({ select: { id: true, name: true, kind: true } });
   const catIds = cats.filter((c) => c.name.toLowerCase() === query).map((c) => c.id);
-  const sites = kind === "content" ? [] : await prisma.$queryRawUnsafe<{ id: string }[]>(`SELECT id FROM Site WHERE instr(lower(name || char(1) || url || char(1) || description), ?) > 0 ${catIds.length ? `OR categoryId IN (${catIds.map(() => "?").join(",")})` : ""} ORDER BY pinned DESC, sort ASC LIMIT ${limit}`, query, ...catIds);
-  const contents = kind === "site" ? [] : await prisma.$queryRawUnsafe<{ id: string }[]>(`SELECT id FROM Content WHERE instr(lower(title || char(1) || url || char(1) || summary || char(1) || tags || char(1) || domain), ?) > 0 ${catIds.length ? `OR categoryId IN (${catIds.map(() => "?").join(",")})` : ""} ORDER BY pinned DESC, sort ASC LIMIT ${limit}`, query, ...catIds);
+  // best matches first: exact name, name prefix, then anything that contains the query (list order)
+  const sites = kind === "content" ? [] : await prisma.$queryRawUnsafe<{ id: string }[]>(`SELECT id FROM Site WHERE instr(lower(name || char(1) || url || char(1) || description), ?) > 0 ${catIds.length ? `OR categoryId IN (${catIds.map(() => "?").join(",")})` : ""} ORDER BY (lower(name) = ?) DESC, (instr(lower(name), ?) = 1) DESC, pinned DESC, sort ASC LIMIT ${limit}`, query, ...catIds, query, query);
+  const contents = kind === "site" ? [] : await prisma.$queryRawUnsafe<{ id: string }[]>(`SELECT id FROM Content WHERE instr(lower(title || char(1) || url || char(1) || summary || char(1) || tags || char(1) || domain), ?) > 0 ${catIds.length ? `OR categoryId IN (${catIds.map(() => "?").join(",")})` : ""} ORDER BY (lower(title) = ?) DESC, (instr(lower(title), ?) = 1) DESC, pinned DESC, sort ASC LIMIT ${limit}`, query, ...catIds, query, query);
   return { sites: sites.map((x) => x.id), contents: contents.map((x) => x.id) };
 }
 

@@ -150,7 +150,7 @@ export async function* dumpChunks(): AsyncGenerator<string> {
   let firstIcon = true;
   for (const f of await readdir(iconsDir()).catch(() => [] as string[])) {
     if (!used.has(f)) continue;
-    const b64 = (await readFile(path.join(iconsDir(), f))).toString("base64");
+    const b64 = (await readFile(path.join(/*turbopackIgnore: true*/ iconsDir(), f))).toString("base64");
     yield `${firstIcon ? "" : ","}${JSON.stringify(f)}:${JSON.stringify(b64)}`;
     firstIcon = false;
   }
@@ -158,7 +158,7 @@ export async function* dumpChunks(): AsyncGenerator<string> {
   let firstCover = true;
   for (const f of await readdir(coversDir()).catch(() => [] as string[])) {
     if (!usedCovers.has(f)) continue;
-    const b64 = (await readFile(path.join(coversDir(), f))).toString("base64");
+    const b64 = (await readFile(path.join(/*turbopackIgnore: true*/ coversDir(), f))).toString("base64");
     yield `${firstCover ? "" : ","}${JSON.stringify(f)}:${JSON.stringify(b64)}`;
     firstCover = false;
   }
@@ -201,8 +201,8 @@ export async function runBackup(trigger: "manual" | "scheduled" | "pre-restore" 
     if (!s3Ready(s)) client(s); // throws the "fill in S3 first" message before any work
     // stream rows → JSON → gzip → temp file, then upload the file as a stream with a known length
     // (PutObject needs Content-Length; no multipart dependency, nothing large in memory)
-    const dir = await mkdtemp(path.join(tmpdir(), "nocta-backup-"));
-    const file = path.join(dir, "backup.json.gz");
+    const dir = await mkdtemp(path.join(/*turbopackIgnore: true*/ tmpdir(), "nocta-backup-"));
+    const file = path.join(/*turbopackIgnore: true*/ dir, "backup.json.gz");
     let size = 0;
     const key = `${prefixOf(s)}${backupFileName(trigger)}`;
     try {
@@ -314,9 +314,9 @@ export async function restoreBackup(key: string) {
     },
     { timeout: 120_000, maxWait: 10_000 },
   );
-  for (const [f, b64] of Object.entries(dump.icons ?? {})) if (/^[hu]_[\w.-]+$/.test(f)) await writeFile(path.join(iconsDir(), f), Buffer.from(b64, "base64"));
+  for (const [f, b64] of Object.entries(dump.icons ?? {})) if (/^[hu]_[\w.-]+$/.test(f)) await writeFile(path.join(/*turbopackIgnore: true*/ iconsDir(), f), Buffer.from(b64, "base64"));
   iconChanged();
-  for (const [f, b64] of Object.entries(dump.covers ?? {})) if (COVER_RE.test(f)) await writeFile(path.join(coversDir(), f), Buffer.from(b64, "base64"));
+  for (const [f, b64] of Object.entries(dump.covers ?? {})) if (COVER_RE.test(f)) await writeFile(path.join(/*turbopackIgnore: true*/ coversDir(), f), Buffer.from(b64, "base64"));
   const portable = Object.fromEntries(Object.entries(dump.settings ?? {}).filter(([k]) => (PORTABLE as string[]).includes(k) && k in DEFS));
   if (Object.keys(portable).length) await saveSettings(portable);
   await ensureSortGaps().catch(() => {});

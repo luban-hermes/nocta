@@ -72,7 +72,12 @@ export function useImport(onDone?: (j: ImportJob) => void) {
       setErr(e instanceof Error ? e.message : "导入失败");
     }
   };
-  return { job, err, start };
+  const reset = () => {
+    clearTimeout(timer.current);
+    setJob(null);
+    setErr("");
+  };
+  return { job, err, start, reset };
 }
 
 export function ImportPreviewView({ p, job, err, onStart, onCancel, compact }: { p: ImportPreview; job: ImportJob | null; err?: string; onStart: (ai: boolean) => void; onCancel?: () => void; compact?: boolean }) {

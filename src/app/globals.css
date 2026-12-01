@@ -965,3 +965,11 @@ img{max-width:100%}
 .x-sum .tags{display:flex;flex-wrap:wrap;gap:6px}
 .x-sum .x-acts,.x-confirm .x-acts{margin-top:0}
 @media (max-width:600px){.imp-stats{grid-template-columns:repeat(2,1fr)}}
+/* v0.5.0: the four monitor chips (全部 / 服务器 / API / 异常) fit side by side on a 375 px phone */
+.rail-item .rn-s{display:none}
+@media (max-width:640px){
+  .rail-item{padding:0 10px;gap:7px}
+  .rail-item .rn-l{display:none}
+  .rail-item .rn-s{display:inline}
+}
+.brand.save-brand>span:not(.orb){display:inline}

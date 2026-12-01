@@ -87,7 +87,7 @@ export function parseNetscape(html: string): { items: ParsedBookmark[]; folders:
  * stay 未分类.
  */
 export function categoryFor(path: string[]): string | null {
-  const p = path.map((x) => x.replace(/\//g, "∕").trim()).filter(Boolean);
+  const p = path.map((x) => x.trim()).filter(Boolean);
   if (!p.length) return null;
   const name = p.length === 1 ? p[0] : `${p[p.length - 2]}/${p[p.length - 1]}`;
   return name.length > 20 ? name.slice(0, 19) + "…" : name;

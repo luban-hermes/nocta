@@ -11,7 +11,7 @@ export async function GET(_req: Request, { params }: Ctx) {
   if (!(await canView())) return new Response(null, { status: 401 });
   const { file } = await params;
   if (!COVER_RE.test(file)) return new Response(null, { status: 404 });
-  const buf = await readFile(path.join(coversDir(), file)).catch(() => null);
+  const buf = await readFile(path.join(/*turbopackIgnore: true*/ coversDir(), file)).catch(() => null);
   if (!buf) return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
   return new Response(new Uint8Array(buf), {
     headers: {

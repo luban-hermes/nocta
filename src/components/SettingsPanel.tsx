@@ -373,6 +373,7 @@ function DataPane() {
     setBusy(true);
     setErr("");
     setP(null);
+    imp.reset();
     try {
       setP(await uploadBookmarks(f));
     } catch (e) {

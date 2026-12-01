@@ -11,7 +11,7 @@ const g = globalThis as unknown as { __noctaKey?: Buffer };
 /** the encryption key: generated once into the data volume (<data>/secret.key, mode 600) */
 export function masterKey(): Buffer {
   if (g.__noctaKey) return g.__noctaKey;
-  const f = path.join(dataDir(), "secret.key");
+  const f = path.join(/*turbopackIgnore: true*/ dataDir(), "secret.key");
   if (!existsSync(f)) {
     writeFileSync(f, randomBytes(32).toString("base64") + "\n", { mode: 0o600, flag: "wx" });
   }
