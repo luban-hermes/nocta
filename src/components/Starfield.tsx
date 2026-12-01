@@ -227,7 +227,10 @@ export function Starfield() {
     }
     const start = () => {
       if (reduce) return;
-      root.classList.add("sky-js");
+      // v0.5.1: only write the class when it is missing — classList.add() of a class that is already there still
+      // queues a mutation record, and this runs from the <html class> observer below: every theme switch (or any
+      // extension touching <html class>) turned that into an endless observer → add → observer loop (page froze)
+      if (!root.classList.contains("sky-js")) root.classList.add("sky-js");
       if (!raf && !document.hidden) raf = requestAnimationFrame(loop);
     };
     const stop = () => {
