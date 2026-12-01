@@ -64,7 +64,7 @@ docker logs nocta 2>&1 | grep "setup code"
 ```yaml
 services:
   nocta:
-    image: ghcr.io/luban-hermes/nocta:latest   # 或固定版本：ghcr.io/luban-hermes/nocta:0.5.0
+    image: ghcr.io/luban-hermes/nocta:latest   # 或固定版本：ghcr.io/luban-hermes/nocta:0.5.1
     # build: .            # or build locally from source
     container_name: nocta
     restart: unless-stopped
@@ -92,7 +92,7 @@ docker compose logs nocta | grep "setup code"   # 初始化码
 | 标签 | 含义 |
 |---|---|
 | `latest` | main 分支最新构建 |
-| `0.5.0`、`0.4.1` … | 某个发布版本（不会再变） |
+| `0.5.1`、`0.5.0` … | 某个发布版本（不会再变） |
 | `0.5`、`0.4` … | 该小版本线的最新补丁版本 |
 | `sha-xxxxxxx` | 某次提交的构建 |
 
