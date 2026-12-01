@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { prisma } from "./db";
+import { bgWrite } from "./bgwrite";
 import { dataSubdir } from "./paths";
 import { safeFetch } from "./ssrf";
 import { sniff, type ImgInfo } from "./icons";
@@ -83,7 +84,7 @@ export function backfillCovers() {
           const file = await fetchCover(j[0]);
           if (file) ok += j[1].length;
           const ph = j[1].map(() => "?").join(",");
-          await prisma.$executeRawUnsafe(`UPDATE Content SET coverFile = ?, coverCheckedAt = ? WHERE id IN (${ph})`, file, Date.now(), ...j[1]);
+          await bgWrite(() => prisma.$executeRawUnsafe(`UPDATE Content SET coverFile = ?, coverCheckedAt = ? WHERE id IN (${ph})`, file, Date.now(), ...j[1]));
         }
       };
       await Promise.all([worker(), worker(), worker(), worker()]);

@@ -4,6 +4,7 @@ import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Content, Site } from "@prisma/client";
 import { prisma } from "./db";
+import { bgWrite } from "./bgwrite";
 import { fetchMeta, type IconCandidate, type PageMeta } from "./metadata";
 import { dataSubdir } from "./paths";
 import { safeFetch } from "./ssrf";
@@ -227,8 +228,8 @@ async function backfillRound() {
       for (let j = jobs.shift(); j; j = jobs.shift()) {
         const file = await saveHostIcon(j.url, undefined, [...j.favicons]).catch(() => "");
         const data = { iconFile: file, iconCheckedAt: new Date() };
-        if (j.sites.length) await prisma.site.updateMany({ where: { id: { in: j.sites }, iconCustom: false }, data });
-        if (j.contents.length) await prisma.content.updateMany({ where: { id: { in: j.contents }, iconCustom: false }, data });
+        if (j.sites.length) await bgWrite(() => prisma.site.updateMany({ where: { id: { in: j.sites }, iconCustom: false }, data }));
+        if (j.contents.length) await bgWrite(() => prisma.content.updateMany({ where: { id: { in: j.contents }, iconCustom: false }, data }));
         done++;
       }
     };

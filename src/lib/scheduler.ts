@@ -21,8 +21,7 @@ async function tick() {
   // hourly housekeeping runs even while checks are switched off in 设置
   if (now - state.lastPrune > 3_600_000) {
     state.lastPrune = now;
-    void backfillIcons();
-    void backfillCovers();
+    void backfillIcons().then(() => backfillCovers());
     const before = new Date(now - env.retentionDays * 86_400_000);
     await prisma.check.deleteMany({ where: { createdAt: { lt: before } } });
     await prisma.metric.deleteMany({ where: { createdAt: { lt: before } } });
@@ -65,9 +64,8 @@ export async function startScheduler() {
     console.error("[nocta] could not space out the sort order", e);
   }
   // icons for bookmarks created before the icon cache existed (runs in the background)
-  setTimeout(() => void backfillIcons(), 3000);
-  // v0.5.0: cover images of existing contents are cached locally in the background
-  setTimeout(() => void backfillCovers(), 6000);
+  // v0.5.0: then the cover images of existing contents are cached locally (one job after the other, not both at once)
+  setTimeout(() => void backfillIcons().then(() => backfillCovers()), 3000);
   if (g.__noctaScheduler) return;
   const state = { running: new Set<string>(), lastPrune: 0, timer: undefined as unknown as NodeJS.Timeout };
   g.__noctaScheduler = state;
