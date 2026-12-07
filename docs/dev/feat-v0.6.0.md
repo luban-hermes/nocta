@@ -12,7 +12,7 @@
 | 25 服务端：设置项 aiContextTokens、迁移、context.ts、assistant-sessions.ts、/api/assistant 会话化、confirm 记录卡片状态、/api/assistant/sessions | ✅ 已完成（typecheck 通过，未实测） |
 | 25 前端：AssistantPanel 会话（历史/新对话按钮、列表切换、删除用自定义确认、自动恢复上次对话 localStorage nocta.chat）、管理员不再发送 history | ✅ 已完成（typecheck 通过） |
 | 25 备份格式 v4 含会话（旧备份恢复时保留现有会话）、单测 tests/context.test.ts | ✅ 已完成 |
-| 构建 + 回归 + e2e | ⏳ 进行中 |
+| 构建 + 回归 + e2e | ✅ 通过（见下） |
 | 版本号 0.6.0 | ✅ |
 | backlog、发布、更新演示实例 | ⏳ 未开始 |
 
@@ -47,7 +47,23 @@
 - `/api/assistant/confirm`：带 sessionId 时把卡片状态（done/cancelled/过期→cancelled）和执行结果写回会话。
 - `/api/assistant/sessions`（GET 列表）、`/api/assistant/sessions/[id]`（GET 消息、DELETE）。
 
+## 测试
+
+- `next build`（含 typecheck）通过。
+- 单测：`npx tsx tests/classify.test.ts`（62 个网址：旧 64.5% → 新仅规则 98.4%，规则+模拟元数据 100%）、`npx tsx tests/context.test.ts` 全部通过。
+- e2e `work/pw/v060.mjs`（仓库外，mock AI :9301）：8 / 8 通过——上下文窗口设置（下限钳制 4000、AI tab 显示）、会话入库 + 刷新恢复 + 超预算触发滚动摘要且摘要发给模型、确认卡片刷新后仍可确认且状态持久、新对话 / 历史列表 / 切换 / 自定义确认删除、访客无会话（401）、右键「转为收藏」+ API 转回 + 访客 401、/api/add 自动分类 4 例、备份 v4 含会话。
+- 回归 `v050.mjs`：12 / 12 通过（封面服务 :3302 需先启动）。
+- 回归 `reg050.mjs`（1000 种子库 + 封面服务 + moto S3 :9200）：30 / 30 通过。第一次整跑时另一台测试实例在后台抓 300 个图标占满 CPU，⌘K / 分类跳转 / 添加 / 编辑删除 / 备用链接 5 步超时；停掉该实例、重新播种后这 5 步单独重跑全部通过。备份格式断言改为 v4 + 新增两个 data 键。
+
+## 已知限制
+
+- 分类器测试集与规则同时编写，有过拟合；AI 层没有自动化测试（mock 返回空对象时走规则倾向兜底）。
+- 只在页面元数据里看 og:type / published_time / JSON-LD，不渲染 JS；抓不到页面时只靠规则（+AI）。
+- 会话的待确认操作本身仍存在进程内存里（15 分钟有效）：刷新页面后可以继续确认；服务重启或超时后点确认会提示「已过期」，卡片标记为已取消。
+- 附件导入的预览 token 不入库，历史里只保留文件名。
+- 访客聊天仍是页面内存，不入库（按需求）。
+
 ## 如何继续
 
-1. 第 25 条（见 backlog）。
-2. 版本号、backlog、构建 + 回归（/workspace/work/pw/reg050.mjs 等）、发布、更新演示实例。
+1. 推 main（快进到本分支树）→ 等 CI（含 smoke）→ API 打 tag v0.6.0 → 中文 Release → 检查 ghcr 0.6.0 / 0.6 / latest → 删除分支。
+2. 更新演示实例：备份 nocta-live-data/nocta.db，装新 standalone 到 nocta-live-app（保留 .bak-v0.5.1），run-live.sh 重启 :3100，cloudflared 快速隧道。
