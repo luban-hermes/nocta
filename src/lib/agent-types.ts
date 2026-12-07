@@ -41,4 +41,8 @@ export interface AgentReply {
   effects: AgentEffect[];
   /** how the answer was produced: function calling, JSON mode (provider without tools), or the built-in rules */
   mode: "tools" | "json" | "rules";
+  /** v0.6.0: admin conversations are stored on the server */
+  sessionId?: string;
+  title?: string;
+  msgId?: string;
 }

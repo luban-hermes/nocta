@@ -8,6 +8,8 @@ import { loadCategories } from "@/lib/data";
 import { prisma } from "@/lib/db";
 import { runTool, TOOLS, toolDefs, type Ctx, type Out } from "@/lib/agent/tools";
 import type { AgentCard, AgentEffect, AgentReply } from "@/lib/agent-types";
+import { addMessage, contextFor, openSession } from "@/lib/assistant-sessions";
+import { estTokens } from "@/lib/context";
 
 /*
  * AI 助手 (v0.5.0): a tool-calling agent over the whole app (see lib/agent/tools.ts).
@@ -229,7 +231,7 @@ async function rulesReply(text: string, ctx: Ctx, acc: Acc): Promise<string> {
 }
 
 export async function POST(req: Request) {
-  const b = await body<{ message?: string; history?: Hist[]; attachment?: { token?: string; name?: string } }>(req);
+  const b = await body<{ message?: string; history?: Hist[]; sessionId?: string; attachment?: { token?: string; name?: string } }>(req);
   const text = (b.message ?? "").trim().slice(0, 2000);
   const hasFile = !!b.attachment?.token;
   if (!text && !hasFile) return fail("说点什么吧");
@@ -242,14 +244,16 @@ export async function POST(req: Request) {
   const acc = new Acc();
   let mode: AgentReply["mode"] = "rules";
   let reply = "";
+  const said = text || "导入这个书签文件";
+  // v0.6.0: the admin's conversation lives on the server; visitors keep the in-memory chat
+  const session = admin ? await openSession(typeof b.sessionId === "string" ? b.sessionId : undefined, said) : null;
   try {
     // only the admin spends AI tokens; visitors (and unambiguous inputs) get the rules
     if (env.aiEnabled && admin && !unambiguous(text, hasFile)) {
-      const history = (Array.isArray(b.history) ? b.history : [])
-        .filter((h) => (h.role === "user" || h.role === "assistant") && typeof h.content === "string" && h.content.trim())
-        .slice(-10)
-        .map((h) => ({ role: h.role, content: h.content.slice(0, 1500) }));
-      const msgs: ChatMsg[] = [{ role: "system", content: await systemPrompt(ctx) }, ...history, { role: "user", content: text || "导入这个书签文件" }];
+      const system = await systemPrompt(ctx);
+      const history = session ? await contextFor(session.id, estTokens(system), said, env.aiContextTokens) : [];
+      const msgs: ChatMsg[] = [{ role: "system", content: system }, ...history, { role: "user", content: said }];
+      if (session) await addMessage(session.id, "user", said, [], b.attachment?.name?.slice(0, 120));
       const viaTools = (await toolsUnsupported()) ? null : await toolsAgent(msgs, ctx, acc);
       if (viaTools != null) {
         mode = "tools";
@@ -259,6 +263,7 @@ export async function POST(req: Request) {
         reply = await jsonAgent(msgs, ctx, acc);
       }
     } else {
+      if (session) await addMessage(session.id, "user", said, [], b.attachment?.name?.slice(0, 120));
       reply = await rulesReply(text || "导入", ctx, acc);
     }
   } catch (e) {
@@ -270,5 +275,11 @@ export async function POST(req: Request) {
     } else reply = `没能全部完成：${e instanceof Error ? e.message : String(e)}`;
   }
   const out: AgentReply = { reply, cards: acc.cards, effects: acc.effects, mode };
+  if (session) {
+    const m = await addMessage(session.id, "assistant", reply, acc.cards).catch(() => null);
+    out.sessionId = session.id;
+    out.title = session.title;
+    out.msgId = m?.id;
+  }
   return json(out);
 }

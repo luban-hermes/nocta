@@ -179,3 +179,30 @@ model Setting {
   value     String
   updatedAt DateTime @updatedAt
 }
+
+/// v0.6.0 (item 25): AI 助手 conversations of the admin. `summary` is the rolling summary of every
+/// message up to and including `summarizedUpTo` (a message id; "" = nothing summarised yet).
+model AssistantSession {
+  id             String             @id @default(cuid())
+  title          String             @default("")
+  summary        String             @default("")
+  summarizedUpTo String             @default("")
+  messages       AssistantMessage[]
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@index([updatedAt])
+}
+
+/// role: "user" | "assistant"; cards: JSON array of AgentCard (confirm cards keep their state)
+model AssistantMessage {
+  id        String           @id @default(cuid())
+  sessionId String
+  session   AssistantSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role      String
+  content   String
+  cards     String           @default("[]")
+  createdAt DateTime         @default(now())
+
+  @@index([sessionId, createdAt])
+}

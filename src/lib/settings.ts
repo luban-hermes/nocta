@@ -19,6 +19,8 @@ export const DEFS = {
   aiBaseUrl: { kind: "string", def: "", env: "AI_BASE_URL", max_len: 300 },
   aiApiKey: { kind: "secret", def: "", env: "AI_API_KEY" },
   aiModel: { kind: "string", def: "", env: "AI_MODEL", max_len: 100 },
+  // v0.6.0 (item 25): token budget of one AI 助手 request; older turns are folded into a rolling summary
+  aiContextTokens: { kind: "int", def: 32000, env: "AI_CONTEXT_TOKENS", min: 4000, max: 1000000 },
   monitorScheduler: { kind: "bool", def: true, env: "MONITOR_SCHEDULER" },
   allowPrivateMonitors: { kind: "bool", def: true, env: "ALLOW_PRIVATE_MONITORS" },
   retentionDays: { kind: "int", def: 7, env: "MONITOR_RETENTION_DAYS", min: 1, max: 365 },

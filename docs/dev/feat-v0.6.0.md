@@ -9,7 +9,9 @@
 |---|---|
 | 26 站点/收藏分类器（规则 → 元数据 → AI → 兜底） | ✅ 已完成 |
 | 26 右键「转为站点 / 转为收藏」+ /api/convert + agent 工具 convert_item | ✅ 已完成（待 e2e） |
-| 25 AI 对话上下文预算 / 滚动摘要 / 会话入库 | ⏳ 未开始 |
+| 25 服务端：设置项 aiContextTokens、迁移、context.ts、assistant-sessions.ts、/api/assistant 会话化、confirm 记录卡片状态、/api/assistant/sessions | ✅ 已完成（typecheck 通过，未实测） |
+| 25 前端：AssistantPanel 会话（新对话/列表/切换/删除）、管理员不再发送 history | ⏳ 进行中 |
+| 25 备份/恢复包含会话、单测 tests/context.test.ts | ⏳ 未开始 |
 | 版本号 0.6.0、backlog、发布、更新演示实例 | ⏳ 未开始 |
 
 ## 第 26 条：站点 vs 收藏
@@ -32,6 +34,16 @@
 | 新：规则 + 模拟元数据 | 62/62 = 100% |
 
 注意：测试集与规则是一起写的，存在一定过拟合，真实数据准确率会低一些；AI 层未在测试中覆盖。
+
+## 第 25 条：AI 对话上下文
+
+- 设置：`aiContextTokens`（默认 32000，4000–1000000，环境变量 AI_CONTEXT_TOKENS），AI tab 一行「上下文窗口」。
+- `src/lib/context.ts`（纯函数）：`estTokens`（CJK≈1 token/字，其他≈4 字符/token）、`historyBudget`（预算 − 系统提示 − 摘要 − 本条消息 − 预留 max(2000, 30%)）、`planContext`（从最新往回装，装不下的进 overflow；溢出时多折叠到 60% 防止下一轮又压缩）、`clipSummary`。
+- 迁移 `20261207000000_v060_assistant_sessions`：AssistantSession {id,title,summary,summarizedUpTo(消息 id),createdAt,updatedAt}、AssistantMessage {id,sessionId,role,content,cards(JSON；用户消息带附件名时为 {cards,file}),createdAt}。
+- `src/lib/assistant-sessions.ts`：会话增删查、`setCardState`、`contextFor`（摘要 + 最近若干轮；溢出部分用 AI 合并进滚动摘要，保留名称#id、偏好、待确认操作；AI 失败 = 直接截断）。助手回复带卡片说明行（结果 名称#id、确认卡片状态）给模型看。
+- `/api/assistant`：管理员按 sessionId 从库里取历史（不再信任客户端 history），没有 sessionId 时新建（标题取首条消息前 30 字），回复带 sessionId/title/msgId；访客不变。
+- `/api/assistant/confirm`：带 sessionId 时把卡片状态（done/cancelled/过期→cancelled）和执行结果写回会话。
+- `/api/assistant/sessions`（GET 列表）、`/api/assistant/sessions/[id]`（GET 消息、DELETE）。
 
 ## 如何继续
 

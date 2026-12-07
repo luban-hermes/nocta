@@ -17,7 +17,7 @@ import { motion } from "framer-motion";
 type Secret = { set: boolean; mask: string };
 type Values = {
   publicMode: boolean; publicMonitors: boolean; timezone: string; siteFailover: boolean;
-  aiBaseUrl: string; aiApiKey: Secret; aiModel: string;
+  aiBaseUrl: string; aiApiKey: Secret; aiModel: string; aiContextTokens: number;
   monitorScheduler: boolean; allowPrivateMonitors: boolean; retentionDays: number;
   s3Endpoint: string; s3Region: string; s3Bucket: string; s3AccessKey: string; s3SecretKey: Secret; s3Prefix: string; s3PathStyle: boolean;
   backupSchedule: "off" | "daily" | "weekly"; backupHour: number; backupKeep: number;
@@ -207,9 +207,12 @@ export function SettingsPanel({ tab, onTab }: { tab: SettingTab; onTab: (t: Sett
         <Row title="模型">
           <Input value={v.aiModel} onChange={(e) => set("aiModel", e.target.value)} placeholder="deepseek-chat" spellCheck={false} aria-label="AI 模型" />
         </Row>
+        <Row title="上下文窗口" desc="token，超出时较早的对话会压缩成摘要">
+          <Input type="number" min={4000} max={1000000} step={1000} value={v.aiContextTokens} onChange={(e) => set("aiContextTokens", Number(e.target.value))} aria-label="上下文窗口" style={{ maxWidth: 140 }} />
+        </Row>
         <div className="set-actions">
           <Button loading={busy === "aitest"} onClick={() => run("aitest", async () => { const r = await api<{ ms: number; reply: string }>("/api/settings/test-ai", { body: { aiBaseUrl: v.aiBaseUrl, aiModel: v.aiModel, ...(aiKey ? { aiApiKey: aiKey } : {}) } }); toast(`AI 连接正常 · ${r.ms}ms · “${r.reply}”`); })}>测试连接</Button>
-          <Button variant="primary" loading={busy === "ai"} onClick={() => save("ai", ["aiBaseUrl", "aiModel"], aiKey ? { aiApiKey: aiKey } : {}).then((ok) => ok && setAiKey(""))}>保存</Button>
+          <Button variant="primary" loading={busy === "ai"} onClick={() => save("ai", ["aiBaseUrl", "aiModel", "aiContextTokens"], aiKey ? { aiApiKey: aiKey } : {}).then((ok) => ok && setAiKey(""))}>保存</Button>
         </div>
       </Panel>
       )}
