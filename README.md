@@ -19,7 +19,7 @@
 | | |
 |---|---|
 | **三个视图** | 「站点导航」「收藏内容」「服务监控」，每个视图有自己的左侧分类栏（桌面端吸顶，移动端变为顶部横向吸顶分类条）；⌘K / Ctrl K 全局搜索站点、收藏和监控 |
-| **粘贴即收藏** | 服务端抓取标题、描述、og:image、favicon（带超时 + SSRF 防护，拒绝内网地址）。**裸域名 → 站点**，**带路径的 URL → 内容**；YouTube / Vimeo 走 oEmbed |
+| **粘贴即收藏** | 服务端抓取标题、描述、og:image、favicon（带超时 + SSRF 防护；默认只抓公网，可在「系统设置 → 网络抓取」允许内网地址或加白名单，也可走代理）。自动判断是**站点**还是**收藏**：网址规则 → 页面元数据（og:type、发布时间、JSON-LD）→ AI → 拿不准时归为站点；判错了右键「转为站点 / 转为收藏」。YouTube / Vimeo 走 oEmbed |
 | **AI 整理** | 任何 OpenAI 兼容接口（DeepSeek、通义千问、OpenAI、Ollama…）自动生成中文摘要、标签和分类；没配 Key 时自动降级为规则分类 |
 | **HTTP 监控** | 进程内调度器按间隔检查状态码、响应时间、SSL 证书剩余天数；24 小时可用性条、响应时间曲线、状态变化记录、慢响应 / 证书将过期告警 |
 | **服务器监控** | 一个只依赖 bash + curl 的推送探针（读取 `/proc`），上报 CPU / 内存 / 磁盘 / 网络；按最后上报时间判断在线 / 离线。可直接粘贴 `ssh root@203.0.113.50 -p 2222` 添加服务器，**不保存任何密码** |
@@ -64,7 +64,7 @@ docker logs nocta 2>&1 | grep "setup code"
 ```yaml
 services:
   nocta:
-    image: ghcr.io/luban-hermes/nocta:latest   # 或固定版本：ghcr.io/luban-hermes/nocta:0.5.1
+    image: ghcr.io/luban-hermes/nocta:latest   # 或固定版本：ghcr.io/luban-hermes/nocta:0.6.1
     # build: .            # or build locally from source
     container_name: nocta
     restart: unless-stopped
@@ -92,8 +92,8 @@ docker compose logs nocta | grep "setup code"   # 初始化码
 | 标签 | 含义 |
 |---|---|
 | `latest` | main 分支最新构建 |
-| `0.5.1`、`0.5.0` … | 某个发布版本（不会再变） |
-| `0.5`、`0.4` … | 该小版本线的最新补丁版本 |
+| `0.6.1`、`0.6.0` … | 某个发布版本（不会再变） |
+| `0.6`、`0.5` … | 该小版本线的最新补丁版本 |
 | `sha-xxxxxxx` | 某次提交的构建 |
 
 升级：`docker compose pull && docker compose up -d`（或 `docker pull` 后重建容器）。数据库迁移在启动时自动执行，登录状态保留。
@@ -112,7 +112,7 @@ docker compose logs nocta | grep "setup code"   # 初始化码
 
 「系统设置 → 备份到 S3」：填写 Endpoint（AWS 留空）、Region、Bucket、Access Key、Secret Key、路径前缀，点「测试连接」（会验证列举 + 写入 + 删除权限）后保存。
 
-- 备份内容：系统设置（**不含** 管理员密码、AI Key、S3 密钥）+ 全部站点、收藏、分类、监控与监控历史 + 图标与封面文件，gzip 压缩的 JSON，文件名 `nocta-backup-YYYYMMDD-HHMMSS.json.gz`。
+- 备份内容：系统设置（**不含** 管理员密码、AI Key、S3 密钥、代理密码）+ 全部站点、收藏、分类、监控与监控历史 + 图标与封面文件，gzip 压缩的 JSON，文件名 `nocta-backup-YYYYMMDD-HHMMSS.json.gz`。
 - 自动备份：每天或每周一的指定整点（按设置里的时区），超出「保留份数」的旧备份自动删除。
 - 恢复：在备份列表点「恢复」，会先把当前数据再备份一份（`…-pre-restore.json.gz`），然后用所选备份整体替换数据。
 - 下载：备份列表旁的「下载」直接把同格式的 `.json.gz` 下载到本机（不需要配置 S3；边生成边下载，数据量大时也不占多少内存）。
@@ -134,6 +134,11 @@ docker compose logs nocta | grep "setup code"   # 初始化码
 | `PUBLIC_MODE` / `PUBLIC_MONITORS` | 访客可浏览导航 / 可见监控 的默认值 |
 | `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | AI 配置的默认值 |
 | `MONITOR_SCHEDULER` / `MONITOR_RETENTION_DAYS` / `ALLOW_PRIVATE_MONITORS` | 监控配置的默认值 |
+| `ALLOW_PRIVATE_FETCH` | 允许抓取内网地址（图标 / 标题 / 封面）的默认值，默认 `false` |
+| `PRIVATE_FETCH_WHITELIST` | 内网白名单默认值：IP、CIDR（IPv4/IPv6）、域名或 `*.lan` 这类通配，逗号或空格分隔；命中即放行，即使开关关闭 |
+| `FETCH_PROXY` | 抓取代理，如 `http://user:pass@10.0.0.2:3128`、`socks5://127.0.0.1:1080`、`socks5h://…`；密码会被拆出加密保存 |
+| `FETCH_PROXY_PASSWORD` | 代理密码（也可直接写在 `FETCH_PROXY` 里） |
+| `FETCH_PROXY_MODE` | `off` / `all`（全部走代理）/ `fallback`（直连失败后走代理）；设置了 `FETCH_PROXY` 而未设此项时为 `all` |
 | `TZ` | 时区默认值（也影响服务端日志） |
 | `SESSION_SECRET` | 会话签名密钥；不设时自动生成并加密保存在数据库 |
 | `NOCTA_RESET_PASSWORD` | 设为 `1` 启动一次即可清除管理员密码、重新初始化 |
@@ -195,7 +200,8 @@ agent              nocta-agent.sh 服务器探针
 
 ## 安全说明
 
-- 书签抓取对每一跳重定向都做 DNS 解析并拒绝私有、回环、链路本地、元数据地址，限制 8 秒超时与 768KB 响应体。
+- 书签抓取对每一跳重定向都做 DNS 解析，默认拒绝私有、回环、链路本地、CGNAT、IPv6 ULA 和 `.local` / `.internal` / `localhost`，限制 8 秒超时与 768KB 响应体。「允许抓取内网地址」或「内网白名单」只对管理员触发的抓取生效（后台添加 / 编辑 / 刷新图标、AI 助手工具、导入后的补全）；云元数据地址 `169.254.169.254`、`fd00:ec2::254` 始终拒绝，除非白名单里写了这个精确 IP。
+- 抓取代理只用于公网目标，内网 / 白名单目标永远直连；代理密码与其他密钥一样加密保存、只返回掩码、不进备份。
 - 登录接口有简单的按 IP 限速；会话为 HS256 签名的 httpOnly Cookie，30 天有效；修改密码后其他会话全部失效。
 - 管理员密码以 scrypt 哈希保存；AI Key、S3 Secret 等敏感设置用 AES-256-GCM 加密保存，密钥是数据卷里自动生成的 `secret.key`（权限 600），界面和 API 只返回掩码。
 - 图标和封面抓取同样走 SSRF 防护并校验图片内容；SVG 图标带 `Content-Security-Policy: sandbox` 返回，封面不接受 SVG。

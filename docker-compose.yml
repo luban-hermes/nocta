@@ -1,6 +1,6 @@
 services:
   nocta:
-    image: ghcr.io/luban-hermes/nocta:latest   # 或固定版本：ghcr.io/luban-hermes/nocta:0.5.1
+    image: ghcr.io/luban-hermes/nocta:latest   # 或固定版本：ghcr.io/luban-hermes/nocta:0.6.1
     # build: .            # or build locally from source
     container_name: nocta
     restart: unless-stopped
@@ -14,3 +14,5 @@ services:
     # environment:
     #   TZ: Asia/Shanghai
     #   COOKIE_SECURE: "true"
+    #   FETCH_PROXY: socks5://127.0.0.1:1080     # icon / title / cover fetching via a proxy
+    #   ALLOW_PRIVATE_FETCH: "true"              # or PRIVATE_FETCH_WHITELIST: "192.168.1.0/24,*.lan"

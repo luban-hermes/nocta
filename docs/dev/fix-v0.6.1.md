@@ -18,8 +18,8 @@
 | icons/metadata/covers 改用 `adminFetch` | ✅ |
 | 设置项 + 系统设置「网络抓取」标签页 + `/api/settings/test-proxy` | ✅ |
 | 备份带上开关/白名单/代理地址/模式（不带密码）；AI 工具 update_settings 加 allowPrivateFetch | ✅ |
-| 单测 tests/netpolicy.test.ts、集成测试 tests/fetch.e2e.ts | ⏳ |
-| README / compose 版本 0.6.1 + 文档 | ⏳ |
+| 单测 tests/netpolicy.test.ts（95/95）、集成测试 tests/fetch.e2e.ts（21/21：本机 favicon + 本机 HTTP 代理 + 本机 SOCKS5 代理） | ✅ |
+| README / compose 版本 0.6.1 + 抓取/分类说明 + 代理环境变量 | ✅ |
 | 构建 + 回归（pw v060/v050/reg050） | ⏳ |
 | 发布、更新演示实例 | ⏳ |
 
@@ -34,5 +34,6 @@
 
 ## 如何继续
 1. `git status` 看本地改动；`npx tsc --noEmit`。
-2. 测试：`npx tsx tests/netpolicy.test.ts`、`npx tsx tests/fetch.e2e.ts`。
+2. 测试：`npx tsx tests/netpolicy.test.ts`、`npx tsx --conditions=react-server tests/fetch.e2e.ts`。
+   回归依赖：封面服务 `python3 -m http.server 3302`（目录含 c/1..12.jpg）、moto `python3 -m moto.server -p 9200`、mock AI（work/v050/mocks.sh）、测试服务器（work/v050/restart-all.sh）。
 3. 推分支：`BRANCH=fix/v0.6.1 python3 ../work/gh_push.py . "msg"`（需 github-pat）。

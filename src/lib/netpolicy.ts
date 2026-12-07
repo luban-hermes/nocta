@@ -77,7 +77,7 @@ export function parseEntry(raw: string): Entry | null {
     const bits = Number(bitsS);
     const width = ip.v === 4 ? 32 : 128;
     // IPv4-mapped ::ffff:a.b.c.d/120 → fold prefix too
-    const b = ip.v === 4 && !parseIPv4(s.slice(0, slash)) ? bits - 96 : bits;
+    const b = ip.v === 4 && parseIPv4(s.slice(0, slash)) === null ? bits - 96 : bits;
     if (b < 0 || b > width) return null;
     return { kind: "cidr", v: ip.v, n: ip.n, bits: b, raw };
   }

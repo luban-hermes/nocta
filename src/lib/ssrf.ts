@@ -93,7 +93,8 @@ const isNetErr = (e: unknown) => !(e instanceof BlockedHostError);
  */
 export async function safeFetch(url: string, opts: SafeFetchOpts = {}) {
   const { timeoutMs = 8000, maxBytes = 768 * 1024, maxRedirects = 5 } = opts;
-  const conf = { ...(await netConf(opts.scope ?? "public")), ...opts.net } as Net;
+  const n = opts.net;
+  const conf = (n?.policy && n.mode ? { proxy: null, ...n } : { ...(await netConf(opts.scope ?? "public")), ...n }) as Net;
   if (!conf.proxy) conf.mode = "off";
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
