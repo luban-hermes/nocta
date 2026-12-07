@@ -6,7 +6,8 @@ import { fetchMeta, type PageMeta } from "./metadata";
 import { refreshIcon } from "./icons";
 import { cacheCover } from "./covers";
 import { urlKey } from "./netscape";
-import { clip, domainOf, isBareDomain, joinTags, nameFromUrl, normalizeUrl } from "./utils";
+import { clip, domainOf, joinTags, nameFromUrl, normalizeUrl } from "./utils";
+import { classifyByMeta, classifyByUrl, combine, SURE, type Kind, type Verdict } from "./classify";
 
 export const DEFAULT_CATEGORIES = {
   site: [
@@ -127,8 +128,8 @@ async function withIcon(kind: "site" | "content", id: string, meta?: PageMeta) {
   return Promise.race([job, new Promise<null>((res) => setTimeout(() => res(null), 7000))]);
 }
 
-export async function createSiteFromUrl(u: URL, opts: { name?: string; categoryId?: string; title?: string } = {}) {
-  const meta = await fetchMeta(u.toString());
+export async function createSiteFromUrl(u: URL, opts: { name?: string; categoryId?: string; title?: string; meta?: PageMeta } = {}) {
+  const meta = opts.meta ?? (await fetchMeta(u.toString()));
   const cats = await prisma.category.findMany({ where: { kind: "site" }, orderBy: { sort: "asc" } });
   const ai = await aiForSite(u, meta, cats);
   const cat = opts.categoryId ? cats.find((c) => c.id === opts.categoryId) ?? null : pickCat(cats, ai?.category, guessSiteCategory(u));
@@ -162,8 +163,8 @@ export function titleFromUrl(u: URL) {
   return tail ? `${nameFromUrl(u.toString())} · ${clip(tail, 48)}` : nameFromUrl(u.toString());
 }
 
-export async function createContentFromUrl(u: URL, opts: { categoryId?: string; title?: string } = {}) {
-  const meta = await fetchMeta(u.toString());
+export async function createContentFromUrl(u: URL, opts: { categoryId?: string; title?: string; meta?: PageMeta } = {}) {
+  const meta = opts.meta ?? (await fetchMeta(u.toString()));
   const cats = await prisma.category.findMany({ where: { kind: "content" }, orderBy: { sort: "asc" } });
   const ai = await aiForContent(u, meta, cats);
   const ruleType = guessContentType(u, meta);
@@ -192,17 +193,37 @@ export async function createContentFromUrl(u: URL, opts: { categoryId?: string; 
   return { content, usedAi: !!ai, fetched: meta.ok };
 }
 
-/** bare domain → 站点; URL with a path → 内容 */
+/**
+ * 站点 or 收藏 (v0.6.0): URL rules → page metadata → AI → the rules' lean (站点 when nothing leans).
+ * Returns the fetched metadata too so the caller doesn't fetch the page twice.
+ */
+export async function autoKind(u: URL, meta?: PageMeta): Promise<Verdict & { meta?: PageMeta }> {
+  const rule = classifyByUrl(u);
+  if (rule.conf >= SURE) return { ...rule, meta };
+  const m = meta ?? (await fetchMeta(u.toString()));
+  const v = combine(rule, m.ok ? classifyByMeta(m) : null);
+  if (v) return { ...v, meta: m };
+  const ai = await chatJSON<{ kind?: string }>(
+    "判断这个网址适合作为书签导航里的「站点」(site：网站/工具/产品的入口、首页、控制台、文档首页) 还是「收藏内容」(content：一篇具体的文章、视频、帖子、问答、代码仓库)。输出 JSON：{\"kind\":\"site\"|\"content\"}",
+    `URL：${u}\n标题：${m.title}\n站点名：${m.siteName}\nog:type：${m.type}\n描述：${m.description}\n正文片段：${m.text.slice(0, 600)}`,
+    60,
+  );
+  if (ai?.kind === "site" || ai?.kind === "content") return { kind: ai.kind as Kind, conf: 0.75, why: "ai", meta: m };
+  return { kind: rule.conf >= 0.55 ? rule.kind : "site", conf: rule.conf, why: `${rule.why} (fallback)`, meta: m };
+}
+
 export async function addByUrl(raw: string, force?: "site" | "content", hint: { title?: string; categoryId?: string } = {}) {
   const u = normalizeUrl(raw);
   if (!u) throw new Error("这不是一个有效的网址");
-  const kind = force ?? (isBareDomain(u) ? "site" : "content");
+  const auto = force ? null : await autoKind(u);
+  const kind = force ?? auto!.kind;
+  const meta = auto?.meta;
   const title = clip(hint.title ?? "", 200) || undefined;
   if (kind === "site") {
-    const r = await createSiteFromUrl(u, { title, categoryId: hint.categoryId });
+    const r = await createSiteFromUrl(u, { title, categoryId: hint.categoryId, meta });
     return { kind: "site" as const, ...r };
   }
-  const r = await createContentFromUrl(u, { title, categoryId: hint.categoryId });
+  const r = await createContentFromUrl(u, { title, categoryId: hint.categoryId, meta });
   return { kind: "content" as const, ...r };
 }
 

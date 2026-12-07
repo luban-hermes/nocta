@@ -16,7 +16,7 @@ import { Drawer, type DrawerTarget } from "./Drawer";
 import { CommandPalette, prefetchSearch } from "./CommandPalette";
 import { AddDialog } from "./AddDialog";
 import { Assistant } from "./Assistant";
-import { ArrowUpIcon, CatIcon, CopyIcon, EditIcon, ExternalIcon, LinkIcon, MoveIcon, OpenIcon, PinIcon, PinOffIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon } from "./Icons";
+import { ArrowUpIcon, CatIcon, CopyIcon, EditIcon, ExternalIcon, LinkIcon, MoveIcon, OpenIcon, PinIcon, PinOffIcon, PlusIcon, RefreshIcon, SearchIcon, SwapIcon, TrashIcon } from "./Icons";
 import { probeAll, siteLinks } from "@/lib/linkprobe";
 import { VirtualGrid, VirtualMasonry, useEntrance } from "./ui/virtual";
 import type { AgentEffect } from "@/lib/agent-types";
@@ -487,6 +487,7 @@ function App({ initial }: { initial: AppData }) {
         moveItems("site", s.id, s.categoryId),
         { key: "backup", label: "添加备用链接", icon: <LinkIcon />, onSelect: () => void addBackup(s) },
         { key: "icon", label: "重新抓取图标", icon: <RefreshIcon />, onSelect: () => act(() => api<SiteDTO>(`/api/icon/site/${s.id}`, { body: { refetch: true } }), "已重新抓取图标", putSite) },
+        { key: "conv", label: "转为收藏", icon: <SwapIcon />, onSelect: () => act(() => api<{ content: ContentDTO }>("/api/convert", { body: { kind: "site", id: s.id } }), "已转为收藏", (r) => { dropItem("site", s.id); putContent(r.content); adopt(); }) },
         { sep: true, key: "s2" },
         { key: "del", label: "删除", icon: <TrashIcon />, danger: true, onSelect: async () => (await dialog.confirm({ title: `删除站点「${s.name}」？`, message: "删除后无法恢复。", danger: true })) && act(() => api(`/api/sites/${s.id}`, { method: "DELETE" }), "已删除", () => dropItem("site", s.id)) },
       );
@@ -505,6 +506,7 @@ function App({ initial }: { initial: AppData }) {
         { key: "pin", label: c.pinned ? "取消置顶" : "置顶", icon: c.pinned ? <PinOffIcon /> : <PinIcon size={15} />, onSelect: () => act(() => api<ContentDTO>(`/api/contents/${c.id}`, { method: "PATCH", body: { pinned: !c.pinned } }), c.pinned ? "已取消置顶" : "已置顶", putContent) },
         moveItems("content", c.id, c.categoryId),
         { key: "icon", label: "重新抓取图标", icon: <RefreshIcon />, onSelect: () => act(() => api<ContentDTO>(`/api/icon/content/${c.id}`, { body: { refetch: true } }), "已重新抓取图标", putContent) },
+        { key: "conv", label: "转为站点", icon: <SwapIcon />, onSelect: () => act(() => api<{ site: SiteDTO }>("/api/convert", { body: { kind: "content", id: c.id } }), "已转为站点", (r) => { dropItem("content", c.id); putSite(r.site); adopt(); }) },
         { sep: true, key: "s2" },
         { key: "del", label: "删除", icon: <TrashIcon />, danger: true, onSelect: async () => (await dialog.confirm({ title: "删除这条收藏？", message: c.title, danger: true })) && act(() => api(`/api/contents/${c.id}`, { method: "DELETE" }), "已删除", () => dropItem("content", c.id)) },
       );

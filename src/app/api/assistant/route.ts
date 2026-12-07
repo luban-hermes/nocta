@@ -23,7 +23,7 @@ const MAX_STEPS = 6;
 
 const URL_RE = /(https?:\/\/[^\s"'<>，。]+)|((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s"'<>，。]*)?)/i;
 const MONITOR_WORDS = /(监控|监测|盯着|探活|心跳|可用性|健康检查|monitor|uptime|ping)/i;
-const MONITOR_PATH = /(\/api(\/|$)|\/health|\/healthz|\/status|\/ping|\/ready|\/live|\/v\d+\/)/i;
+const MONITOR_PATH = /(\/api(\/|$)|\/(health|healthz|status|ping|ready|live)(\.json)?\/?$|\/v\d+\/)/i; // v0.6.0: x.com/…/status/123 is a post, not a health check
 
 /** strip conversational filler so "帮我找一下开发相关的网站" searches for "开发" */
 function searchTerms(t: string) {

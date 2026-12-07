@@ -12,6 +12,10 @@ export interface PageMeta {
   favicon: string;
   siteName: string;
   type: string; // og:type
+  /** article:published_time / datePublished (v0.6.0 classifier) */
+  published?: string;
+  /** JSON-LD @type values (v0.6.0 classifier) */
+  ldTypes?: string[];
   text: string; // a little body text for the AI
   /** every icon the page declares (apple-touch-icon, <link rel=icon>, manifest), best first */
   icons?: IconCandidate[];
@@ -34,6 +38,14 @@ function attrs(tag: string): Record<string, string> {
   let m: RegExpExecArray | null;
   while ((m = re.exec(tag))) out[m[1].toLowerCase()] = decodeEntities(m[3] ?? m[4] ?? m[5] ?? "");
   return out;
+}
+
+function ldTypes(head: string): string[] {
+  const out = new Set<string>();
+  for (const m of head.matchAll(/<script\b[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi))
+    for (const t of m[1].matchAll(/"@type"\s*:\s*(\[[^\]]*\]|"[^"]+")/g))
+      for (const x of t[1].matchAll(/"([^"]+)"/g)) out.add(x[1]);
+  return [...out].slice(0, 12);
 }
 
 export function parseHtml(html: string, baseUrl: string): Omit<PageMeta, "ok" | "url"> {
@@ -80,6 +92,8 @@ export function parseHtml(html: string, baseUrl: string): Omit<PageMeta, "ok" | 
     manifest: abs(manifest),
     siteName: clip(decodeEntities(meta["og:site_name"] || meta["application-name"] || ""), 80),
     type: (meta["og:type"] || "").toLowerCase(),
+    published: meta["article:published_time"] || meta["og:published_time"] || meta["datepublished"] || (head.match(/"datePublished"\s*:\s*"([^"]+)"/)?.[1] ?? ""),
+    ldTypes: ldTypes(head),
     text: clip(decodeEntities(body), 2000),
   };
 }

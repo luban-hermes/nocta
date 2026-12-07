@@ -1,0 +1,39 @@
+# feat/v0.6.0 开发记录
+
+> 分支：`feat/v0.6.0`（只推分支）。两项都完成且测试通过后**一次性**推到 `main`，打 `v0.6.0` tag、发 Release，删除分支。对应 backlog 第 25、26 条。
+> 推送方式：`cd nocta && BRANCH=feat/v0.6.0 python3 ../work/gh_push.py . "<msg>"`（shell credentials: github-pat）。
+
+## 进度
+
+| 项 | 状态 |
+|---|---|
+| 26 站点/收藏分类器（规则 → 元数据 → AI → 兜底） | ✅ 已完成 |
+| 26 右键「转为站点 / 转为收藏」+ /api/convert + agent 工具 convert_item | ✅ 已完成（待 e2e） |
+| 25 AI 对话上下文预算 / 滚动摘要 / 会话入库 | ⏳ 未开始 |
+| 版本号 0.6.0、backlog、发布、更新演示实例 | ⏳ 未开始 |
+
+## 第 26 条：站点 vs 收藏
+
+- `src/lib/classify.ts`（纯函数，可单测）：
+  - `classifyByUrl(u)` → `{kind, conf, why}`。根路径 / index.html / 语言前缀（/zh-CN/、/en/）/ app|dashboard|console|login|docs… 一两段路径 / app.、console.、docs. 子域 / 一段短路径 → 站点；youtu.be、watch?v=、BV 号、日期路径 /2024/05/、blog|post|p|article|news|status|video|question|issues|wiki… 段、数字或哈希 id、长连字符 slug、github owner/repo → 收藏。
+  - `classifyByMeta(meta)`：og:type article/video、article:published_time / datePublished、JSON-LD Article/BlogPosting/NewsArticle/VideoObject… → 收藏；og:type website 且标题≈站点名、JSON-LD WebSite/Organization/SoftwareApplication → 站点。
+  - `combine(rule, meta)`：规则 conf ≥ 0.85 直接定；否则元数据；规则 ≥ 0.7 定；否则 null（交给 AI）。
+- `src/lib/metadata.ts`：PageMeta 新增 `published`、`ldTypes`。
+- `src/lib/bookmarks.ts`：新增 `autoKind(u, meta?)`（规则 → 抓页面元数据 → AI(chatJSON，未配 AI 返回 null) → 规则倾向，无倾向为站点）；`addByUrl` 用它，并把抓到的 meta 传给 `createSiteFromUrl/createContentFromUrl`，不重复抓取。
+- 用到的地方：`/api/add`（添加弹窗、书签小工具 /save 都走它）、agent `add_bookmark`、`summarize_url`（确定的规则/元数据优先于模型）、助手规则兜底（`as:auto` → addByUrl）。批量导入不变（保留文件夹语义）。
+- 顺带修正：助手规则兜底的 `MONITOR_PATH` 只匹配以 /status、/health 等结尾的路径，`x.com/…/status/123` 不再被当成监控。
+- 转换：`src/lib/convert.ts` `convertItem(kind,id)`（事务内新建另一张表的行 + 删除原行，保留名称/标题、网址、图标文件、置顶；分类取对方同名分类，否则第一个）；`POST /api/convert {kind,id}`（仅管理员）；首页右键菜单（管理员）「转为收藏 / 转为站点」；agent 工具 `convert_item`。
+- 测试：`npx tsx tests/classify.test.ts`（62 个真实网址，无网络；部分用模拟元数据）。
+
+| | 准确率 |
+|---|---|
+| 旧 isBareDomain | 40/62 = 64.5% |
+| 新：仅规则 | 61/62 = 98.4% |
+| 新：规则 + 模拟元数据 | 62/62 = 100% |
+
+注意：测试集与规则是一起写的，存在一定过拟合，真实数据准确率会低一些；AI 层未在测试中覆盖。
+
+## 如何继续
+
+1. 第 25 条（见 backlog）。
+2. 版本号、backlog、构建 + 回归（/workspace/work/pw/reg050.mjs 等）、发布、更新演示实例。

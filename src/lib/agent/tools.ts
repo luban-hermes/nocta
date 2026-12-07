@@ -2,7 +2,9 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import type { Category, Content, Site } from "@prisma/client";
 import { prisma } from "../db";
-import { addByUrl, guessContentType } from "../bookmarks";
+import { addByUrl, autoKind, guessContentType } from "../bookmarks";
+import { convertItem } from "../convert";
+import { classifyByMeta, classifyByUrl, combine, SURE } from "../classify";
 import { chatJSON } from "../ai";
 import { contentDTO, loadCategories, monitorDTO, monitorsWithStats, siteDTO } from "../data";
 import { fetchMeta } from "../metadata";
@@ -12,7 +14,7 @@ import { clampInterval, createHttpMonitor, createServerMonitor, parseSsh } from 
 import { getSettings, saveSettings, publicSettings, type SettingKey } from "../settings";
 import { lastStatus, listBackups, restoreBackup, runBackup, s3Ready } from "../backup";
 import { getPreview, start as startImport } from "../importer";
-import { clip, domainOf, isBareDomain, joinTags, normalizeUrl } from "../utils";
+import { clip, domainOf, joinTags, normalizeUrl } from "../utils";
 import type { AgentCard, AgentEffect, ImportPreviewDTO } from "../agent-types";
 
 /*
@@ -170,15 +172,32 @@ export const TOOLS: Tool[] = [
       const u = normalizeUrl(str(a.url, 2000));
       if (!u) return { result: { error: "网址无效" } };
       const force = a.as === "site" || a.as === "content" ? a.as : undefined;
-      const kind = force ?? (isBareDomain(u) ? "site" : "content");
-      const cat = str(a.category) ? await findCategory(kind, str(a.category)) : null;
-      const r = await addByUrl(u.toString(), force, { categoryId: cat?.id });
+      const kind = force ?? (str(a.category) ? (await autoKind(u)).kind : undefined);
+      const cat = kind && str(a.category) ? await findCategory(kind, str(a.category)) : null;
+      const r = await addByUrl(u.toString(), kind, { categoryId: cat?.id });
       if (r.kind === "site") {
         const s = siteDTO((await siteWithLinks(r.site.id)) ?? r.site);
         return { result: { added: "site", id: s.id, name: s.name, fetched: r.fetched }, cards: [{ type: "items", sites: [s] }], effects: [{ type: "site", item: s }] };
       }
       const c = contentDTO(r.content);
       return { result: { added: "content", id: c.id, title: c.title, summary: c.summary, tags: c.tags }, cards: [{ type: "items", contents: [c] }], effects: [{ type: "content", item: c }] };
+    },
+  },
+  {
+    name: "convert_item",
+    description: "把一个站点转为收藏内容，或把一条收藏转为站点（保留名称、网址、图标、置顶，分类取同名分类）。kind 是它现在的类型。",
+    parameters: { type: "object", properties: { kind: KIND, id: { type: "string" } }, required: ["kind", "id"] },
+    async run(a) {
+      const kind = kindArg(a.kind);
+      if (kind !== "site" && kind !== "content") return { result: { error: "kind 必须是 site 或 content" } };
+      try {
+        const r = await convertItem(kind, str(a.id));
+        const remove = { type: "remove" as const, kind, ids: [r.from] };
+        if (r.kind === "site") return { result: { converted: "site", id: r.site.id, name: r.site.name }, cards: [{ type: "items", sites: [r.site] }], effects: [remove, { type: "site", item: r.site }] };
+        return { result: { converted: "content", id: r.content.id, title: r.content.title }, cards: [{ type: "items", contents: [r.content] }], effects: [remove, { type: "content", item: r.content }] };
+      } catch (e) {
+        return { result: { error: e instanceof Error ? e.message : "转换失败" } };
+      }
     },
   },
   {
@@ -496,7 +515,9 @@ export const TOOLS: Tool[] = [
         `URL：${u}\n标题：${meta.title}\n描述：${meta.description}\n正文片段：${meta.text.slice(0, 1500)}`,
         400,
       );
-      const kind = ai?.kind === "site" || ai?.kind === "content" ? ai.kind : isBareDomain(u) ? "site" : "content";
+      // v0.6.0: confident URL rules / page metadata beat the model; the model beats the fallback
+      const sure = combine(classifyByUrl(u), meta.ok ? classifyByMeta(meta) : null);
+      const kind = sure && sure.conf >= SURE ? sure.kind : ai?.kind === "site" || ai?.kind === "content" ? ai.kind : sure?.kind ?? (await autoKind(u, meta)).kind;
       const card: AgentCard = { type: "summary", url: u.toString(), title: meta.title || domainOf(u.toString()), summary: clip(ai?.summary || meta.description || "", 300), kind, tags: (ai?.tags ?? []).slice(0, 4).map(String) };
       return { result: { title: card.title, summary: card.summary, suggested: kind, type: guessContentType(u, meta), readable: meta.ok }, cards: [card] };
     },
