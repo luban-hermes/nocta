@@ -4,7 +4,7 @@ import {
   ChevronRight, CircleAlert, CircleCheck, Clock, Cloud, Code, Coffee, Compass, Copy, Cpu, Database, Download, ExternalLink, Eye, EyeOff, FileText, Film, Flag, Folder, FolderInput, Gamepad2,
   Gift, GitBranch, Globe, GraduationCap, GripVertical, HardDrive, Hash, Heart, House, Image as ImageI, Inbox, Info, KeyRound, Layers, LayoutGrid, Lightbulb, Link, LogOut, Mail, Map as MapI, MessageSquareQuote,
   Monitor, Moon, Music, Network, Newspaper, Palette, PenTool, Pencil, Pin, PinOff, Play, Plus, RefreshCw, RotateCcw, Rss, Search, Send, Server, Settings, ShieldCheck, ShoppingBag,
-  Sparkles, Star, Sun, Paperclip, BookmarkPlus, FileUp, Terminal, Trash2, Upload, Users, Video, Wrench, X, Zap, type LucideIcon, type LucideProps } from "lucide-react";
+  Sparkles, Star, Sun, Paperclip, BookmarkPlus, FileUp, Terminal, Trash2, Upload, Users, Video, Wrench, X, Zap, History, type LucideIcon, type LucideProps } from "lucide-react";
 
 /* UI icons come from lucide-react (no text glyphs). Names kept from the old hand-drawn set. */
 type P = LucideProps & { size?: number };
@@ -58,6 +58,7 @@ export const PaperclipIcon = mk(Paperclip, 17);
 export const BookmarkPlusIcon = mk(BookmarkPlus, 15);
 export const FileUpIcon = mk(FileUp, 15);
 export const SwapIcon = mk(ArrowLeftRight, 15);
+export const HistoryIcon = mk(History, 17);
 
 /* ---------- category icons: stored as lucide names; legacy text glyphs are mapped ---------- */
 export const CATEGORY_ICONS: Record<string, LucideIcon> = {

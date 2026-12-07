@@ -973,3 +973,16 @@ img{max-width:100%}
   .rail-item .rn-s{display:inline}
 }
 .brand.save-brand>span:not(.orb){display:inline}
+/* v0.6.0: AI 助手 conversations */
+.x-chat__h .x-chat__tool{width:40px;height:40px}
+.x-chat__h .x-chat__tool~.x-chat__x{margin-left:0}
+.x-chat__tool.on{color:var(--acc);background:var(--chip)}
+.x-chatlog[hidden]{display:none}
+.x-sessions{gap:2px}
+.x-session{display:flex;align-items:center;gap:2px;border-radius:12px;transition:background .2s}
+.x-session:hover,.x-session.on{background:var(--chip)}
+.x-session__t{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:11px 12px;text-align:left;font-size:14px;color:var(--text)}
+.x-session__t small{margin-left:auto;color:var(--text3);font-size:12px;white-space:nowrap}
+.x-session .icon-btn{width:36px;height:36px;flex:none;color:var(--text3);opacity:.6}
+.x-session:hover .icon-btn{opacity:1}
+.x-sessions__none{color:var(--text3);font-size:13px;padding:12px}

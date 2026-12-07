@@ -22,7 +22,7 @@ import { DEFS, getInternal, getSettings, saveSettings, setInternal, type Setting
  */
 
 export const FORMAT = "nocta-backup";
-const VERSION = 3; // v2 (batch-2): + siteLinks; v3 (v0.5.0): + Content.coverFile and the cached cover files
+const VERSION = 4; // v2 (batch-2): + siteLinks; v3 (v0.5.0): + Content.coverFile and the cached cover files; v4 (v0.6.0): + AI 助手 conversations
 const NAME_RE = /nocta-backup-\d{8}-\d{6}(?:-[a-z-]+)?\.json\.gz$/;
 
 /** settings that travel with a backup (connection details for the backup target itself stay as they are) */
@@ -95,7 +95,7 @@ type Dump = {
   version: number;
   createdAt: string;
   settings: Partial<Record<SettingKey, unknown>>;
-  data: { categories: unknown[]; sites: unknown[]; siteLinks?: unknown[]; contents: unknown[]; monitors: unknown[]; checks: unknown[]; metrics: unknown[] };
+  data: { categories: unknown[]; sites: unknown[]; siteLinks?: unknown[]; contents: unknown[]; monitors: unknown[]; checks: unknown[]; metrics: unknown[]; assistantSessions?: unknown[]; assistantMessages?: unknown[] };
   icons: Record<string, string>;
   covers?: Record<string, string>;
 };
@@ -115,6 +115,8 @@ const TABLES: [keyof Dump["data"], () => Pager][] = [
   ["monitors", () => prisma.monitor.findMany as unknown as Pager],
   ["checks", () => prisma.check.findMany as unknown as Pager],
   ["metrics", () => prisma.metric.findMany as unknown as Pager],
+  ["assistantSessions", () => prisma.assistantSession.findMany as unknown as Pager],
+  ["assistantMessages", () => prisma.assistantMessage.findMany as unknown as Pager],
 ];
 const PAGE = 500;
 
@@ -311,6 +313,12 @@ export async function restoreBackup(key: string) {
       await chunk(dates(d.monitors, ["sslExpiresAt", "lastCheckedAt", "lastReportAt", "createdAt", "updatedAt"]), (p) => tx.monitor.createMany({ data: p as never }));
       await chunk(dates(d.checks, ["createdAt"]), (p) => tx.check.createMany({ data: p as never }));
       await chunk(dates(d.metrics, ["createdAt"]), (p) => tx.metric.createMany({ data: p as never }));
+      // v4+: conversations are part of the backup; an older backup leaves the current ones alone
+      if (d.assistantSessions) {
+        await tx.assistantSession.deleteMany();
+        await chunk(dates(d.assistantSessions, ["createdAt", "updatedAt"]), (p) => tx.assistantSession.createMany({ data: p as never }));
+        await chunk(dates(d.assistantMessages ?? [], ["createdAt"]), (p) => tx.assistantMessage.createMany({ data: p as never }));
+      }
     },
     { timeout: 120_000, maxWait: 10_000 },
   );

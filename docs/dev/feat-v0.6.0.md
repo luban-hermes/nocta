@@ -10,9 +10,11 @@
 | 26 站点/收藏分类器（规则 → 元数据 → AI → 兜底） | ✅ 已完成 |
 | 26 右键「转为站点 / 转为收藏」+ /api/convert + agent 工具 convert_item | ✅ 已完成（待 e2e） |
 | 25 服务端：设置项 aiContextTokens、迁移、context.ts、assistant-sessions.ts、/api/assistant 会话化、confirm 记录卡片状态、/api/assistant/sessions | ✅ 已完成（typecheck 通过，未实测） |
-| 25 前端：AssistantPanel 会话（新对话/列表/切换/删除）、管理员不再发送 history | ⏳ 进行中 |
-| 25 备份/恢复包含会话、单测 tests/context.test.ts | ⏳ 未开始 |
-| 版本号 0.6.0、backlog、发布、更新演示实例 | ⏳ 未开始 |
+| 25 前端：AssistantPanel 会话（历史/新对话按钮、列表切换、删除用自定义确认、自动恢复上次对话 localStorage nocta.chat）、管理员不再发送 history | ✅ 已完成（typecheck 通过） |
+| 25 备份格式 v4 含会话（旧备份恢复时保留现有会话）、单测 tests/context.test.ts | ✅ 已完成 |
+| 构建 + 回归 + e2e | ⏳ 进行中 |
+| 版本号 0.6.0 | ✅ |
+| backlog、发布、更新演示实例 | ⏳ 未开始 |
 
 ## 第 26 条：站点 vs 收藏
 

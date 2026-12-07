@@ -7,11 +7,21 @@ import { cn } from "@/lib/utils";
 import { useToast } from "./ui/toast";
 import { Button } from "./ui/button";
 import { Switch } from "./ui/input";
-import { CheckIcon, CloseIcon, DownloadIcon, PaperclipIcon, SendIcon, SparkIcon } from "./Icons";
+import { CheckIcon, CloseIcon, DownloadIcon, HistoryIcon, PaperclipIcon, PlusIcon, SendIcon, SparkIcon, TrashIcon } from "./Icons";
+import { useDialog } from "./ui/dialog";
 import { StatusDot, Tile } from "./Cards";
 import { BookmarkletLink, uploadBookmarks, type ImportJob, type ImportPreview } from "./ImportFlow";
 
 export type ChatMsg = { id: number; me: boolean; text: string; cards?: AgentCard[]; file?: string };
+type SessionRow = { id: string; title: string; updatedAt: string };
+type StoredMsg = { id: string; role: "user" | "assistant"; content: string; cards: AgentCard[]; file?: string };
+const GREET = "粘贴网址、SSH 或 API，或者直接告诉我要做什么";
+const LAST = "nocta.chat";
+const when = (iso: string) => {
+  const d = new Date(iso);
+  const now = new Date();
+  return d.toDateString() === now.toDateString() ? d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
+};
 type Attach = { token: string; name: string; fresh: number };
 
 const CHIPS_ADMIN = [
@@ -29,10 +39,14 @@ interface Props {
   onClose: () => void;
   onEffects: (e: AgentEffect[]) => void;
   onOpenItem: (type: "content" | "monitor", id: string) => void;
+  sessionId: string | null | undefined;
+  setSessionId: (id: string | null) => void;
 }
 
-export function AssistantPanel({ msgs, setMsgs, admin, onClose, onEffects, onOpenItem }: Props) {
+export function AssistantPanel({ msgs, setMsgs, admin, onClose, onEffects, onOpenItem, sessionId, setSessionId }: Props) {
   const toast = useToast();
+  const dialog = useDialog();
+  const [list, setList] = useState<SessionRow[] | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [att, setAtt] = useState<Attach | null>(null);
@@ -53,6 +67,63 @@ export function AssistantPanel({ msgs, setMsgs, admin, onClose, onEffects, onOpe
   }, []);
 
   const push = (m: Omit<ChatMsg, "id">) => setMsgs((list) => [...list, { ...m, id: id() }]);
+
+  /* v0.6.0: the admin's conversations are stored on the server */
+  const pick = (sid: string | null) => {
+    setSessionId(sid);
+    try {
+      if (sid) localStorage.setItem(LAST, sid);
+      else localStorage.removeItem(LAST);
+    } catch {}
+  };
+  const fresh = () => {
+    pick(null);
+    setList(null);
+    setMsgs([{ id: 0, me: false, text: GREET }]);
+    taRef.current?.focus();
+  };
+  const open = async (sid: string) => {
+    try {
+      const r = await api<{ items: StoredMsg[] }>(`/api/assistant/sessions/${sid}`);
+      pick(sid);
+      setList(null);
+      setMsgs([{ id: 0, me: false, text: GREET }, ...r.items.map((m) => ({ id: id(), me: m.role === "user", text: m.content, cards: m.cards?.length ? m.cards : undefined, file: m.file }))]);
+    } catch {
+      fresh();
+    }
+  };
+  const showList = async () => {
+    if (list) return setList(null);
+    try {
+      setList((await api<{ items: SessionRow[] }>("/api/assistant/sessions")).items);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "无法读取对话", "error");
+    }
+  };
+  const remove = async (row: SessionRow) => {
+    if (!(await dialog.confirm({ title: "删除这个对话？", message: row.title, danger: true, confirmText: "删除" }))) return;
+    try {
+      await api(`/api/assistant/sessions/${row.id}`, { method: "DELETE" });
+      setList((l) => l?.filter((x) => x.id !== row.id) ?? null);
+      if (row.id === sessionId) {
+        pick(null);
+        setMsgs([{ id: 0, me: false, text: GREET }]);
+      }
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "删除失败", "error");
+    }
+  };
+  // first open after a page load: continue the last conversation
+  useEffect(() => {
+    if (!admin || sessionId !== undefined) return;
+    let last = "";
+    try {
+      last = localStorage.getItem(LAST) ?? "";
+    } catch {}
+    if (last) void open(last);
+    else setSessionId(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const apply = (r: AgentReply) => {
     if (r.effects?.length) onEffects(r.effects);
   };
@@ -79,14 +150,17 @@ export function AssistantPanel({ msgs, setMsgs, admin, onClose, onEffects, onOpe
     q = q.trim();
     if ((!q && !att) || busy) return;
     const a = att;
+    setList(null);
     setText("");
     setAtt(null);
-    const history = msgs.slice(-10).filter((m) => m.id !== 0 && m.text).map((m) => ({ role: m.me ? "user" : "assistant", content: m.text }));
+    // visitors keep the chat in the page; the admin's history is read on the server (v0.6.0)
+    const history = admin ? undefined : msgs.slice(-10).filter((m) => m.id !== 0 && m.text).map((m) => ({ role: m.me ? "user" : "assistant", content: m.text }));
     push({ me: true, text: q || "导入这个书签文件", file: a?.name });
     setBusy(true);
     try {
-      const r = await api<AgentReply>("/api/assistant", { body: { message: q, history, ...(a ? { attachment: { token: a.token, name: a.name } } : {}) } });
+      const r = await api<AgentReply>("/api/assistant", { body: { message: q, history, ...(admin && sessionId ? { sessionId } : {}), ...(a ? { attachment: { token: a.token, name: a.name } } : {}) } });
       push({ me: false, text: r.reply, cards: r.cards });
+      if (r.sessionId && r.sessionId !== sessionId) pick(r.sessionId);
       apply(r);
     } catch (e) {
       push({ me: false, text: e instanceof Error ? e.message : "出错了" });
@@ -97,7 +171,7 @@ export function AssistantPanel({ msgs, setMsgs, admin, onClose, onEffects, onOpe
 
   /** the answer to a confirm card replaces nothing: it is added below, the card shows its outcome */
   const answer = async (msgId: number, card: Extract<AgentCard, { type: "confirm" }>, approve: boolean, opts: { ai?: boolean } = {}) => {
-    const r = await api<AgentReply>("/api/assistant/confirm", { body: { id: card.id, approve, ...opts } });
+    const r = await api<AgentReply>("/api/assistant/confirm", { body: { id: card.id, approve, ...opts, ...(admin && sessionId ? { sessionId } : {}) } });
     apply(r);
     if (approve || r.cards.length) push({ me: false, text: r.reply, cards: r.cards });
     setMsgs((list) => list.map((m) => (m.id === msgId ? { ...m, cards: m.cards?.map((c) => (c.type === "confirm" && c.id === card.id ? { ...c, state: approve ? "done" : "cancelled" } as AgentCard : c)) } : m)));
@@ -125,11 +199,35 @@ export function AssistantPanel({ msgs, setMsgs, admin, onClose, onEffects, onOpe
       <div className="x-chat__h">
         <span className="x-ic" aria-hidden="true"><SparkIcon size={15} /></span>
         <h2>AI 助手</h2>
+        {admin && (
+          <>
+            <button className={cn("x-chat__x x-chat__tool", list && "on")} onClick={() => void showList()} aria-label="历史对话" aria-pressed={!!list}>
+              <HistoryIcon />
+            </button>
+            <button className="x-chat__x x-chat__tool" onClick={fresh} aria-label="新对话">
+              <PlusIcon />
+            </button>
+          </>
+        )}
         <button className="x-chat__x" onClick={onClose} aria-label="关闭 AI 助手">
           <CloseIcon />
         </button>
       </div>
-      <div className="x-chatlog" ref={logRef} aria-live="polite">
+      {list && (
+        <div className="x-chatlog x-sessions">
+          {list.map((row) => (
+            <div key={row.id} className={cn("x-session", row.id === sessionId && "on")}>
+              <button className="x-session__t" onClick={() => void open(row.id)}>
+                <span className="truncate">{row.title || "新对话"}</span>
+                <small>{when(row.updatedAt)}</small>
+              </button>
+              <button className="icon-btn" aria-label="删除对话" onClick={() => void remove(row)}><TrashIcon /></button>
+            </div>
+          ))}
+          {!list.length && <div className="x-sessions__none">暂无对话</div>}
+        </div>
+      )}
+      <div className="x-chatlog" ref={logRef} aria-live="polite" hidden={!!list}>
         {msgs.map((m) => (
           <div key={m.id} className={cn("x-msg", m.me ? "me" : "ai", m.cards?.length && "wide")}>
             {m.file && <span className="x-file"><PaperclipIcon size={13} />{m.file}</span>}
