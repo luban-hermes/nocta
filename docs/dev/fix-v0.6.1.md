@@ -21,7 +21,7 @@
 | 单测 tests/netpolicy.test.ts（95/95）、集成测试 tests/fetch.e2e.ts（21/21：本机 favicon + 本机 HTTP 代理 + 本机 SOCKS5 代理） | ✅ |
 | README / compose 版本 0.6.1 + 抓取/分类说明 + 代理环境变量 | ✅ |
 | 构建 + 回归：next build 通过；v060 8/8、v050 12/12、reg050 30/30；真实实例上验证 设置校验 / 密码拆分+掩码 / 127.0.0.1 图标 默认拒绝→白名单放行→开关放行 / 测试按钮报错 | ✅ |
-| 发布、更新演示实例 | ⏳ |
+| 发布：本分支 fast-forward 合并到 main（一次推送）→ CI（构建 + amd64/arm64 smoke）→ tag v0.6.1 → Release；之后删除分支、更新演示实例 | 合并即发布，结果见 GitHub Release v0.6.1 |
 
 ## 设置项
 | 设置 | 默认 | 环境变量 |
