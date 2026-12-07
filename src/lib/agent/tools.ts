@@ -491,7 +491,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "update_settings",
-    description: `修改设置（会先让用户确认）。可改：${"publicMode 访客可浏览、publicMonitors 访客可见监控、siteFailover 自动切换备用链接、timezone 时区、monitorScheduler 自动检查、allowPrivateMonitors 允许内网监控、retentionDays 保留天数、backupSchedule(off/daily/weekly)、backupHour、backupKeep"}。不能改密钥和密码。`,
+    description: `修改设置（会先让用户确认）。可改：${"publicMode 访客可浏览、publicMonitors 访客可见监控、siteFailover 自动切换备用链接、timezone 时区、monitorScheduler 自动检查、allowPrivateMonitors 允许内网监控、allowPrivateFetch 允许抓取内网地址（图标/标题/封面）、retentionDays 保留天数、backupSchedule(off/daily/weekly)、backupHour、backupKeep"}。不能改密钥和密码。`,
     parameters: { type: "object", properties: { changes: { type: "object", description: "要修改的键值" } }, required: ["changes"] },
     async run(a) {
       const ch = (a.changes && typeof a.changes === "object" ? a.changes : {}) as Record<string, unknown>;
@@ -524,8 +524,8 @@ export const TOOLS: Tool[] = [
   },
 ];
 
-const SAFE_KEYS: SettingKey[] = ["publicMode", "publicMonitors", "siteFailover", "timezone", "monitorScheduler", "allowPrivateMonitors", "retentionDays", "backupSchedule", "backupHour", "backupKeep"];
-const LABELS: Record<string, string> = { publicMode: "访客可浏览导航", publicMonitors: "访客可见服务监控", siteFailover: "自动切换备用链接", timezone: "时区", monitorScheduler: "自动检查", allowPrivateMonitors: "允许监控内网地址", retentionDays: "历史数据保留天数", backupSchedule: "自动备份", backupHour: "备份时间", backupKeep: "备份保留份数" };
+const SAFE_KEYS: SettingKey[] = ["publicMode", "publicMonitors", "siteFailover", "timezone", "monitorScheduler", "allowPrivateMonitors", "allowPrivateFetch", "retentionDays", "backupSchedule", "backupHour", "backupKeep"];
+const LABELS: Record<string, string> = { publicMode: "访客可浏览导航", publicMonitors: "访客可见服务监控", siteFailover: "自动切换备用链接", timezone: "时区", monitorScheduler: "自动检查", allowPrivateMonitors: "允许监控内网地址", allowPrivateFetch: "允许抓取内网地址", retentionDays: "历史数据保留天数", backupSchedule: "自动备份", backupHour: "备份时间", backupKeep: "备份保留份数" };
 const fmtVal = (k: string, v: unknown) => (typeof v === "boolean" ? (v ? "开" : "关") : k === "backupSchedule" ? ({ off: "关闭", daily: "每天", weekly: "每周一" } as Record<string, string>)[String(v)] ?? String(v) : k === "backupHour" ? `${String(v).padStart(2, "0")}:00` : k === "timezone" && !v ? "跟随服务器" : String(v));
 const settingRows = (o: Record<string, unknown>) => Object.entries(o).map(([k, v]) => ({ label: LABELS[k] ?? k, value: fmtVal(k, v) }));
 

@@ -2,6 +2,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { prisma } from "./db";
 import { bool, envRaw } from "./env";
+import { parseProxyUrl, parseWhitelist, stripProxyPassword } from "./netpolicy";
 import { decrypt, encrypt, mask } from "./secret";
 
 /*
@@ -23,6 +24,13 @@ export const DEFS = {
   aiContextTokens: { kind: "int", def: 32000, env: "AI_CONTEXT_TOKENS", min: 4000, max: 1000000 },
   monitorScheduler: { kind: "bool", def: true, env: "MONITOR_SCHEDULER" },
   allowPrivateMonitors: { kind: "bool", def: true, env: "ALLOW_PRIVATE_MONITORS" },
+  // v0.6.1 (item 27): icon / title / cover fetching may reach private addresses (admin-triggered only)
+  allowPrivateFetch: { kind: "bool", def: false, env: "ALLOW_PRIVATE_FETCH" },
+  privateWhitelist: { kind: "string", def: "", env: "PRIVATE_FETCH_WHITELIST", max_len: 4000 },
+  // fetch proxy: http(s):// or socks5(h):// URL (password kept separately, encrypted); mode off | all | fallback
+  fetchProxyUrl: { kind: "string", def: "", env: "FETCH_PROXY", max_len: 500 },
+  fetchProxyPassword: { kind: "secret", def: "", env: "FETCH_PROXY_PASSWORD" },
+  fetchProxyMode: { kind: "string", def: "off", env: "FETCH_PROXY_MODE", max_len: 10 },
   retentionDays: { kind: "int", def: 7, env: "MONITOR_RETENTION_DAYS", min: 1, max: 365 },
   timezone: { kind: "string", def: "", env: "TZ", max_len: 64 },
   // multi-link sites (item 13): left click falls back to the first reachable backup link
@@ -78,6 +86,14 @@ async function load(): Promise<Cache> {
   const out = s as Settings;
   out.aiBaseUrl = out.aiBaseUrl.replace(/\/+$/, "");
   out.aiEnabled = !!(out.aiBaseUrl && out.aiModel && (out.aiApiKey || /localhost|127\.0\.0\.1|ollama|host\.docker\.internal/.test(out.aiBaseUrl)));
+  // a password inside the proxy URL (env FETCH_PROXY) is moved to the secret
+  const sp = stripProxyPassword(out.fetchProxyUrl);
+  if (sp.password) {
+    out.fetchProxyUrl = sp.url;
+    if (!out.fetchProxyPassword) out.fetchProxyPassword = sp.password;
+  }
+  if (!["off", "all", "fallback"].includes(out.fetchProxyMode)) out.fetchProxyMode = "off";
+  if (src.fetchProxyMode === "default" && src.fetchProxyUrl === "env" && out.fetchProxyUrl) out.fetchProxyMode = "all";
   if (out.timezone && validTz(out.timezone)) process.env.TZ = out.timezone;
   return { s: out, src, raw };
 }
@@ -113,6 +129,12 @@ export const validTz = (tz: string) => {
 /** validate + persist a partial update. Secrets: undefined = keep, "" = clear. */
 export async function saveSettings(patch: Partial<Record<SettingKey, unknown>>) {
   const ops = [];
+  patch = { ...patch };
+  if (typeof patch.fetchProxyUrl === "string") {
+    const sp = stripProxyPassword(patch.fetchProxyUrl);
+    patch.fetchProxyUrl = sp.url;
+    if (sp.password) patch.fetchProxyPassword = sp.password;
+  }
   for (const [k, v] of Object.entries(patch)) {
     if (!(k in DEFS) || v === undefined) continue;
     const d = DEFS[k as SettingKey] as Def;
@@ -123,6 +145,12 @@ export async function saveSettings(patch: Partial<Record<SettingKey, unknown>>) 
       val = String(v ?? "").trim();
       if (d.max_len && val.length > d.max_len) throw new Error(`${k} 太长`);
       if (k === "timezone" && val && !validTz(val)) throw new Error("无效的时区");
+      if (k === "fetchProxyMode" && !["off", "all", "fallback"].includes(val)) throw new Error("无效的代理模式");
+      if (k === "fetchProxyUrl" && val && !parseProxyUrl(val)) throw new Error("代理地址需为 http://、https://、socks5:// 或 socks5h:// 开头的 主机:端口");
+      if (k === "privateWhitelist") {
+        const { errors } = parseWhitelist(val);
+        if (errors.length) throw new Error(`内网白名单有无效条目：${errors.slice(0, 5).join("、")}`);
+      }
       if (k === "backupSchedule" && !["off", "daily", "weekly"].includes(val)) throw new Error("无效的备份频率");
       if ((k === "aiBaseUrl" || k === "s3Endpoint") && val && !/^https?:\/\/[^\s]+$/i.test(val)) throw new Error(k === "aiBaseUrl" ? "AI Base URL 需以 http(s):// 开头" : "S3 Endpoint 需以 http(s):// 开头");
       if (d.kind === "secret") val = encrypt(val);

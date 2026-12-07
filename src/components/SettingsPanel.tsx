@@ -3,10 +3,11 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "@/lib/client";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
-import { Input, Select, Switch, type SelectOption } from "./ui/input";
+import { Input, Select, Switch, Textarea, type SelectOption } from "./ui/input";
+import { parseProxyUrl, parseWhitelist } from "@/lib/netpolicy";
 import { useDialog } from "./ui/dialog";
 import { useToast } from "./ui/toast";
-import { CloudIcon, FileUpIcon, KeyIcon, LogoutIcon, RefreshIcon, RestoreIcon, ShieldIcon, SparkIcon, SwapIcon } from "./Icons";
+import { CloudIcon, FileUpIcon, KeyIcon, LinkIcon, LogoutIcon, RefreshIcon, RestoreIcon, ShieldIcon, SparkIcon, SwapIcon } from "./Icons";
 import { BookmarkletLink, ImportPreviewView, uploadBookmarks, useImport, type ImportPreview } from "./ImportFlow";
 import { useRef } from "react";
 import { motion } from "framer-motion";
@@ -19,6 +20,7 @@ type Values = {
   publicMode: boolean; publicMonitors: boolean; timezone: string; siteFailover: boolean;
   aiBaseUrl: string; aiApiKey: Secret; aiModel: string; aiContextTokens: number;
   monitorScheduler: boolean; allowPrivateMonitors: boolean; retentionDays: number;
+  allowPrivateFetch: boolean; privateWhitelist: string; fetchProxyUrl: string; fetchProxyPassword: Secret; fetchProxyMode: "off" | "all" | "fallback";
   s3Endpoint: string; s3Region: string; s3Bucket: string; s3AccessKey: string; s3SecretKey: Secret; s3Prefix: string; s3PathStyle: boolean;
   backupSchedule: "off" | "daily" | "weekly"; backupHour: number; backupKeep: number;
 };
@@ -75,6 +77,7 @@ export const SETTING_TABS = [
   { id: "access", label: "访问与显示", icon: <ShieldIcon /> },
   { id: "ai", label: "AI", icon: <SparkIcon /> },
   { id: "monitor", label: "服务监控", icon: <RefreshIcon /> },
+  { id: "network", label: "网络抓取", icon: <LinkIcon /> },
   { id: "backup", label: "备份", icon: <CloudIcon /> },
   { id: "data", label: "导入导出", icon: <SwapIcon /> },
   { id: "account", label: "账号", icon: <KeyIcon /> },
@@ -89,6 +92,8 @@ export function SettingsPanel({ tab, onTab }: { tab: SettingTab; onTab: (t: Sett
   const [v, setV] = useState<Values | null>(null);
   const [aiKey, setAiKey] = useState("");
   const [s3Secret, setS3Secret] = useState("");
+  const [proxyPw, setProxyPw] = useState("");
+  const [proxyTest, setProxyTest] = useState("https://www.google.com/favicon.ico");
   const [busy, setBusy] = useState("");
   const [backups, setBackups] = useState<BackupRes | null>(null);
   const [pw, setPw] = useState({ current: "", next: "", again: "" });
@@ -233,6 +238,48 @@ export function SettingsPanel({ tab, onTab }: { tab: SettingTab; onTab: (t: Sett
         </div>
       </Panel>
       )}
+
+      {tab === "network" && (() => {
+        const wlErr = parseWhitelist(v.privateWhitelist).errors;
+        const pxErr = v.fetchProxyUrl.trim() && !parseProxyUrl(v.fetchProxyUrl) ? "代理地址格式不正确" : "";
+        return (
+      <Panel icon={<LinkIcon />} title="网络抓取">
+        <Row title="允许抓取内网地址">
+          <Switch checked={v.allowPrivateFetch} onChange={(b) => set("allowPrivateFetch", b)} label="允许抓取内网地址" />
+        </Row>
+        <Row title="内网白名单" desc="IP、CIDR 或域名（支持 *.lan），每行一个">
+          <div className="set-col">
+            <Textarea value={v.privateWhitelist} onChange={(e) => set("privateWhitelist", e.target.value)} rows={3} spellCheck={false} placeholder={"192.168.1.0/24\n*.lan"} aria-label="内网白名单" aria-invalid={wlErr.length > 0} />
+            {wlErr.length > 0 && <small className="f-err">无效条目：{wlErr.slice(0, 5).join("、")}</small>}
+          </div>
+        </Row>
+        <Row title="抓取代理">
+          <Select ariaLabel="代理模式" value={v.fetchProxyMode} onChange={(x) => set("fetchProxyMode", x as Values["fetchProxyMode"])} options={[{ value: "off", label: "关闭" }, { value: "all", label: "全部走代理" }, { value: "fallback", label: "直连失败后走代理" }]} />
+        </Row>
+        <Row title="代理地址">
+          <div className="set-col">
+            <Input value={v.fetchProxyUrl} onChange={(e) => set("fetchProxyUrl", e.target.value)} placeholder="socks5://127.0.0.1:1080" spellCheck={false} aria-label="代理地址" aria-invalid={!!pxErr} />
+            {pxErr && <small className="f-err">{pxErr}</small>}
+          </div>
+        </Row>
+        <Row title="代理密码">
+          <div className="set-inline">
+            <Input type="password" value={proxyPw} onChange={(e) => setProxyPw(e.target.value)} placeholder={v.fetchProxyPassword.set ? v.fetchProxyPassword.mask : "可选"} autoComplete="off" aria-label="代理密码" />
+            {v.fetchProxyPassword.set && <Button onClick={async () => (await dialog.confirm({ title: "清除代理密码？", danger: true, confirmText: "清除" })) && save("pxpw", [], { fetchProxyPassword: "" })}>清除</Button>}
+          </div>
+        </Row>
+        <Row title="测试代理">
+          <div className="set-inline">
+            <Input value={proxyTest} onChange={(e) => setProxyTest(e.target.value)} spellCheck={false} aria-label="测试网址" />
+            <Button loading={busy === "pxtest"} disabled={!v.fetchProxyUrl.trim() || !!pxErr} onClick={() => run("pxtest", async () => { const r = await api<{ ok: boolean; status: number; ms: number }>("/api/settings/test-proxy", { body: { url: proxyTest, fetchProxyUrl: v.fetchProxyUrl, ...(proxyPw ? { fetchProxyPassword: proxyPw } : {}) } }); toast(`${r.ok ? "代理可用" : "代理已连通，但目标返回"} · HTTP ${r.status} · ${r.ms}ms`, r.ok ? undefined : "error"); })}>测试</Button>
+          </div>
+        </Row>
+        <div className="set-actions">
+          <Button variant="primary" disabled={wlErr.length > 0 || !!pxErr} loading={busy === "net"} onClick={() => save("net", ["allowPrivateFetch", "privateWhitelist", "fetchProxyUrl", "fetchProxyMode"], proxyPw ? { fetchProxyPassword: proxyPw } : {}).then((ok) => ok && setProxyPw(""))}>保存</Button>
+        </div>
+      </Panel>
+        );
+      })()}
 
       {tab === "backup" && (
       <Panel icon={<CloudIcon />} title="备份到 S3" sub="把书签、监控和设置备份到 S3">

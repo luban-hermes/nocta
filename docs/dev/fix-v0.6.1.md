@@ -1,0 +1,38 @@
+# v0.6.1 开发记录：内网抓取开关 / 白名单 + 抓取代理（backlog 27）
+
+分支 `fix/v0.6.1`（基于 main 2fa003a = v0.6.0）。推送只用 `work/gh_push.py`（`BRANCH=fix/v0.6.1`）。
+
+## 需求
+- 图标 / 标题 / 封面抓取以前一律拒绝内网地址；新增「允许抓取内网地址」开关（默认关）+「内网白名单」（IP、CIDR、域名、`*.lan` 通配）。
+- 只有管理员触发的抓取（后台添加/编辑/刷新图标、AI 助手工具、导入后台补全）可用内网；`safeFetch` 默认仍只允许公网。
+- 云元数据地址 169.254.169.254 / fd00:ec2::254 即使开关打开也拒绝，只有白名单里写了精确 IP 才放行。重定向每一跳都检查。
+- 「抓取代理」：http/https/socks5/socks5h，可带 user:pass；模式 关闭 / 全部走代理 / 直连失败后走代理。内网/白名单目标永远直连。
+- 代理密码按密钥处理（加密存储、前端只显示掩码、不进备份）。
+
+## 进度
+| 项 | 状态 |
+|---|---|
+| 同步本地到 GitHub main 2fa003a | ✅ |
+| `src/lib/netpolicy.ts`（纯函数：白名单解析/匹配、内网判断、决策、代理 URL） | ✅ |
+| `src/lib/ssrf.ts` 改用 undici fetch + 代理 dispatcher（ProxyAgent / fetch-socks），`adminFetch` | ✅ |
+| icons/metadata/covers 改用 `adminFetch` | ✅ |
+| 设置项 + 系统设置「网络抓取」标签页 + `/api/settings/test-proxy` | ✅ |
+| 备份带上开关/白名单/代理地址/模式（不带密码）；AI 工具 update_settings 加 allowPrivateFetch | ✅ |
+| 单测 tests/netpolicy.test.ts、集成测试 tests/fetch.e2e.ts | ⏳ |
+| README / compose 版本 0.6.1 + 文档 | ⏳ |
+| 构建 + 回归（pw v060/v050/reg050） | ⏳ |
+| 发布、更新演示实例 | ⏳ |
+
+## 设置项
+| 设置 | 默认 | 环境变量 |
+|---|---|---|
+| allowPrivateFetch 允许抓取内网地址 | 关 | `ALLOW_PRIVATE_FETCH` |
+| privateWhitelist 内网白名单 | 空 | `PRIVATE_FETCH_WHITELIST`（逗号/空格/换行分隔） |
+| fetchProxyUrl 代理地址 | 空 | `FETCH_PROXY`（可内含 user:pass，密码自动拆出） |
+| fetchProxyPassword 代理密码（密钥） | 空 | `FETCH_PROXY_PASSWORD` |
+| fetchProxyMode 代理模式 off/all/fallback | off（仅设了 `FETCH_PROXY` 环境变量时默认 all） | `FETCH_PROXY_MODE` |
+
+## 如何继续
+1. `git status` 看本地改动；`npx tsc --noEmit`。
+2. 测试：`npx tsx tests/netpolicy.test.ts`、`npx tsx tests/fetch.e2e.ts`。
+3. 推分支：`BRANCH=fix/v0.6.1 python3 ../work/gh_push.py . "msg"`（需 github-pat）。

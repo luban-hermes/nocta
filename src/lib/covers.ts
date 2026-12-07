@@ -5,7 +5,7 @@ import path from "node:path";
 import { prisma } from "./db";
 import { bgWrite } from "./bgwrite";
 import { dataSubdir } from "./paths";
-import { safeFetch } from "./ssrf";
+import { adminFetch as safeFetch } from "./ssrf";
 import { sniff, type ImgInfo } from "./icons";
 
 /*

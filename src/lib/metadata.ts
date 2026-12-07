@@ -1,5 +1,5 @@
 import "server-only";
-import { safeFetch } from "./ssrf";
+import { adminFetch as safeFetch } from "./ssrf";
 import { clip, domainOf } from "./utils";
 
 export interface IconCandidate { url: string; score: number }

@@ -7,7 +7,7 @@ import { prisma } from "./db";
 import { bgWrite } from "./bgwrite";
 import { fetchMeta, type IconCandidate, type PageMeta } from "./metadata";
 import { dataSubdir } from "./paths";
-import { safeFetch } from "./ssrf";
+import { adminFetch as safeFetch } from "./ssrf";
 import { iconChanged } from "./iconver";
 
 /*

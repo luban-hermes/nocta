@@ -986,3 +986,5 @@ img{max-width:100%}
 .x-session .icon-btn{width:36px;height:36px;flex:none;color:var(--text3);opacity:.6}
 .x-session:hover .icon-btn{opacity:1}
 .x-sessions__none{color:var(--text3);font-size:13px;padding:12px}
+.set-col{display:flex;flex-direction:column;gap:4px;width:100%;min-width:0}
+.set-col textarea{min-height:72px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}

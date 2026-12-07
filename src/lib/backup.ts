@@ -26,7 +26,8 @@ const VERSION = 4; // v2 (batch-2): + siteLinks; v3 (v0.5.0): + Content.coverFil
 const NAME_RE = /nocta-backup-\d{8}-\d{6}(?:-[a-z-]+)?\.json\.gz$/;
 
 /** settings that travel with a backup (connection details for the backup target itself stay as they are) */
-const PORTABLE: SettingKey[] = ["publicMode", "publicMonitors", "aiBaseUrl", "aiModel", "monitorScheduler", "allowPrivateMonitors", "retentionDays", "timezone", "siteFailover"];
+// v0.6.1: the proxy password is a secret and, like the AI key, never travels
+const PORTABLE: SettingKey[] = ["publicMode", "publicMonitors", "aiBaseUrl", "aiModel", "monitorScheduler", "allowPrivateMonitors", "retentionDays", "timezone", "siteFailover", "allowPrivateFetch", "privateWhitelist", "fetchProxyUrl", "fetchProxyMode"];
 
 export type S3Conf = Pick<Settings, "s3Endpoint" | "s3Region" | "s3Bucket" | "s3AccessKey" | "s3SecretKey" | "s3Prefix" | "s3PathStyle">;
 
