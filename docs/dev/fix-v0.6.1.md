@@ -20,7 +20,7 @@
 | 备份带上开关/白名单/代理地址/模式（不带密码）；AI 工具 update_settings 加 allowPrivateFetch | ✅ |
 | 单测 tests/netpolicy.test.ts（95/95）、集成测试 tests/fetch.e2e.ts（21/21：本机 favicon + 本机 HTTP 代理 + 本机 SOCKS5 代理） | ✅ |
 | README / compose 版本 0.6.1 + 抓取/分类说明 + 代理环境变量 | ✅ |
-| 构建 + 回归（pw v060/v050/reg050） | ⏳ |
+| 构建 + 回归：next build 通过；v060 8/8、v050 12/12、reg050 30/30；真实实例上验证 设置校验 / 密码拆分+掩码 / 127.0.0.1 图标 默认拒绝→白名单放行→开关放行 / 测试按钮报错 | ✅ |
 | 发布、更新演示实例 | ⏳ |
 
 ## 设置项
@@ -37,3 +37,15 @@
 2. 测试：`npx tsx tests/netpolicy.test.ts`、`npx tsx --conditions=react-server tests/fetch.e2e.ts`。
    回归依赖：封面服务 `python3 -m http.server 3302`（目录含 c/1..12.jpg）、moto `python3 -m moto.server -p 9200`、mock AI（work/v050/mocks.sh）、测试服务器（work/v050/restart-all.sh）。
 3. 推分支：`BRANCH=fix/v0.6.1 python3 ../work/gh_push.py . "msg"`（需 github-pat）。
+
+## 实现要点
+- `netpolicy.ts`：纯 TS（BigInt）解析 IPv4/IPv6/CIDR，前端也用它做白名单即时校验；`decide()` 返回是否允许 + 是否必须直连。
+- `ssrf.ts`：`safeFetch` 默认 `scope:"public"`（只公网）；`adminFetch` = `scope:"admin"` 读设置。所有抓取都用 undici 的 fetch + 显式 dispatcher（直连 Agent / ProxyAgent / fetch-socks）。本地解析不到的公网域名在开了代理时交给代理（远端解析）。
+- 「直连失败后走代理」：直连只用剩余超时的一半，网络错误（非 HTTP 状态码）才换代理，之后该请求的后续跳都走代理。
+- 现有调用点都是管理员触发或管理员数据的后台补全，所以 icons/metadata/covers 统一改用 `adminFetch`；没有访客触发的抓取路径。
+- `next.config.ts` 把 undici / fetch-socks / socks 设为 serverExternalPackages，standalone 里有这些包（纯 JS，amd64/arm64 无差别）。
+
+## 已知限制
+- socks5 与 socks5h 都由代理端解析域名（fetch-socks 发送域名），行为相同。
+- 与以前一样，检查与连接之间存在 DNS 重绑定的理论窗口（未固定解析结果）。
+- 「测试」只测公网目标；内网目标本来就不走代理。
