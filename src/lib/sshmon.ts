@@ -73,7 +73,7 @@ export function parseCollect(out: string): SshMetrics {
       sec[cur] = "";
     } else if (cur) sec[cur] += (sec[cur] ? "\n" : "") + line;
   }
-  if (!("end" in sec) && !("stat1" in sec)) throw new Error("无法读取服务器信息（不是 Linux？）");
+  if (!("stat1" in sec)) throw new Error("无法读取服务器信息（不是 Linux / Windows？）");
   const a = cpuTimes(sec.stat1 ?? ""), b = cpuTimes(sec.stat2 ?? "");
   let cpu: number | null = null;
   if (a && b && b[1] > a[1]) cpu = Math.min(100, Math.max(0, Math.round(((b[1] - a[1] - (b[0] - a[0])) / (b[1] - a[1])) * 1000) / 10));
@@ -101,6 +101,97 @@ export function parseCollect(out: string): SshMetrics {
     rxRate: Math.max(0, rx2 - rx1),
     txRate: Math.max(0, tx2 - tx1),
   };
+}
+
+/* ---------------- v0.6.3: Windows (OpenSSH for Windows; default shell cmd.exe or PowerShell) ---------------- */
+
+/**
+ * PowerShell collector, CIM only (locale-independent): two raw processor / network samples one second apart,
+ * memory + boot time + caption from Win32_OperatingSystem, the system drive. Prints one line of JSON (UTF-8).
+ */
+export const WIN_PS = [
+  "$ErrorActionPreference='SilentlyContinue'; $ProgressPreference='SilentlyContinue'",
+  "[Console]::OutputEncoding=[Text.Encoding]::UTF8",
+  "function N { $r=0; $t=0; foreach($i in @(Get-CimInstance Win32_PerfRawData_Tcpip_NetworkInterface)){ if($i.Name -notmatch 'isatap|teredo|6to4|loopback|pseudo'){ $r+=[double]$i.BytesReceivedPersec; $t+=[double]$i.BytesSentPersec } }; ,@($r,$t) }",
+  "function C { Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter \"Name='_Total'\" }",
+  "$c1=C; $n1=N; Start-Sleep -Seconds 1; $c2=C; $n2=N",
+  "$cpu=$null; if($c1 -and $c2 -and $c2.Timestamp_Sys100NS -gt $c1.Timestamp_Sys100NS){ $cpu=[math]::Round((1-([double]$c2.PercentProcessorTime-[double]$c1.PercentProcessorTime)/([double]$c2.Timestamp_Sys100NS-[double]$c1.Timestamp_Sys100NS))*100,1) }",
+  "if($cpu -eq $null){ $cpu=(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average }",
+  "$os=Get-CimInstance Win32_OperatingSystem",
+  "$d=Get-CimInstance Win32_LogicalDisk -Filter \"DeviceID='$($env:SystemDrive)'\"",
+  "$up=$null; if($os.LastBootUpTime){ $up=[int64]((Get-Date)-$os.LastBootUpTime).TotalSeconds }",
+  "[pscustomobject]@{ nocta=1; host=$env:COMPUTERNAME; caption=$os.Caption; version=$os.Version; uptime=$up; cpu=$cpu; memTotalKB=$os.TotalVisibleMemorySize; memFreeKB=$os.FreePhysicalMemory; diskSize=$d.Size; diskFree=$d.FreeSpace; rx1=$n1[0]; tx1=$n1[1]; rx2=$n2[0]; tx2=$n2[1] } | ConvertTo-Json -Compress",
+].join("\n");
+
+/** the command sent over SSH: -EncodedCommand (UTF-16LE base64) needs no quoting in cmd.exe or PowerShell */
+export const WIN_COLLECT = `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${Buffer.from(WIN_PS, "utf16le").toString("base64")}`;
+
+let gbk: TextDecoder | null | undefined;
+/** command output → text: UTF-8 when it is valid UTF-8, else GBK / CP936 (Chinese Windows console) */
+export function decodeOutput(buf: Buffer): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+  } catch {}
+  if (gbk === undefined) {
+    try {
+      gbk = new TextDecoder("gbk");
+    } catch {
+      gbk = null;
+    }
+  }
+  return gbk ? gbk.decode(buf) : buf.toString("latin1");
+}
+
+/** the POSIX script reached cmd.exe / PowerShell instead of sh */
+export const looksWindows = (text: string) =>
+  /不是内部或外部命令|is not recognized as an internal or external command|is not recognized as the name of a cmdlet|CommandNotFoundException|命令、函数、脚本文件|不是可运行的程序|无法将.+项识别为|batch file|批处理文件/i.test(text);
+
+/** parse the JSON printed by WIN_PS (pure; unit-tested) */
+export function parseWinCollect(out: string): SshMetrics {
+  const a = out.indexOf("{"), b = out.lastIndexOf("}");
+  let j: Record<string, unknown>;
+  try {
+    j = JSON.parse(out.slice(a, b + 1));
+  } catch {
+    throw new Error("无法读取 Windows 服务器信息（PowerShell 无输出）");
+  }
+  if (a < 0 || j.nocta !== 1) throw new Error("无法读取 Windows 服务器信息（PowerShell 无输出）");
+  const n = (k: string) => {
+    const v = Number(j[k]);
+    return j[k] != null && j[k] !== "" && Number.isFinite(v) ? v : null;
+  };
+  const memTotal = n("memTotalKB") != null ? n("memTotalKB")! * 1024 : null;
+  const memFree = n("memFreeKB") != null ? n("memFreeKB")! * 1024 : null;
+  const diskTotal = n("diskSize") || null;
+  const diskFree = n("diskFree");
+  const cpu = n("cpu");
+  const up = n("uptime");
+  const str = (k: string, max: number) => String(j[k] ?? "").trim().slice(0, max);
+  return {
+    hostname: str("host", 80),
+    os: [str("caption", 80), str("version", 60)].filter(Boolean).join(" · "),
+    uptime: up != null && up > 0 ? Math.round(up) : null,
+    load: "", // no load average on Windows
+    cpu: cpu == null ? null : Math.min(100, Math.max(0, Math.round(cpu * 10) / 10)),
+    mem: memTotal && memFree != null ? pct(memTotal - memFree, memTotal) : null,
+    memTotal,
+    disk: diskTotal && diskFree != null ? pct(diskTotal - diskFree, diskTotal) : null,
+    diskTotal,
+    rxRate: Math.max(0, (n("rx2") ?? 0) - (n("rx1") ?? 0)),
+    txRate: Math.max(0, (n("tx2") ?? 0) - (n("tx1") ?? 0)),
+  };
+}
+
+/** short Chinese reason when a command produced nothing usable (first meaningful stderr line, never mojibake) */
+export function commandFailReason(stderr: string, fallback: string, windows = false): string {
+  const line = stderr.replace(/#<\s*CLIXML[\s\S]*/i, "").split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? "";
+  if (windows) {
+    if (/powershell/i.test(line) && looksWindows(line)) return "Windows 上找不到 PowerShell，无法读取服务器信息";
+    if (/access is denied|拒绝访问/i.test(line)) return "Windows 拒绝访问（请使用有权限读取系统信息的账号）";
+    return line ? `Windows 采集失败：${line.slice(0, 60)}` : fallback;
+  }
+  if (looksWindows(line)) return "对方是 Windows，但未能执行 PowerShell 采集";
+  return line ? line.slice(0, 80) : fallback;
 }
 
 export type SshAuth = { auth: "password" | "key"; password?: string; key?: string; passphrase?: string };
@@ -137,18 +228,72 @@ export function sshErrorReason(e: unknown): string {
   return msg.slice(0, 80);
 }
 
-export type SshTarget = { host: string; port: number; user: string; hostKey: string } & SshAuth;
+export type SshOs = "linux" | "windows";
+export type SshTarget = { host: string; port: number; user: string; hostKey: string; /** v0.6.3: OS seen last time ("" = detect) */ os?: SshOs | "" } & SshAuth;
+export type SshResult = { metrics: SshMetrics; hostKey: string; ms: number; os: SshOs };
+
+/** run one command, collecting stdout / stderr as bytes (decoded once at the end: GBK can split across chunks) */
+function run(c: Client, cmd: string): Promise<{ out: string; err: string; code: number | null }> {
+  return new Promise((resolve, reject) => {
+    c.exec(cmd, (err, stream) => {
+      if (err) return reject(err);
+      const out: Buffer[] = [], errb: Buffer[] = [];
+      let ol = 0, el = 0, code: number | null = null;
+      stream.on("data", (d: Buffer) => {
+        if (ol < 256 * 1024) (out.push(d), (ol += d.length));
+      });
+      stream.stderr.on("data", (d: Buffer) => {
+        if (el < 8 * 1024) (errb.push(d), (el += d.length));
+      });
+      stream.on("exit", (c2: number | null) => (code = c2));
+      stream.on("close", () => resolve({ out: decodeOutput(Buffer.concat(out)), err: decodeOutput(Buffer.concat(errb)), code }));
+    });
+  });
+}
+
+/** Linux first (or Windows first when that is what was seen last); the other one when the output says so */
+async function collectOn(c: Client, os: SshOs | "" | undefined): Promise<{ metrics: SshMetrics; os: SshOs }> {
+  const tryWin = async () => {
+    const r = await run(c, WIN_COLLECT);
+    try {
+      return { metrics: parseWinCollect(r.out), os: "windows" as const };
+    } catch (e) {
+      throw new Error(commandFailReason(r.err, (e as Error).message, true));
+    }
+  };
+  if (os === "windows") {
+    try {
+      return await tryWin();
+    } catch (e) {
+      // re-detect: the host may have been reinstalled / the address now points elsewhere
+      const r = await run(c, COLLECT);
+      try {
+        return { metrics: parseCollect(r.out), os: "linux" };
+      } catch {
+        throw e;
+      }
+    }
+  }
+  const r = await run(c, COLLECT);
+  // cmd.exe / PowerShell answered: "'LC_ALL' 不是内部或外部命令…" / "The term 'LC_ALL=C' is not recognized…"
+  if (looksWindows(r.err) || looksWindows(r.out)) return tryWin();
+  try {
+    return { metrics: parseCollect(r.out), os: "linux" };
+  } catch (e) {
+    throw new Error(commandFailReason(r.err, (e as Error).message));
+  }
+}
 
 /**
- * log in, run COLLECT, parse it. `hostKey` = the pinned fingerprint ("" = trust this one). Resolves with the
- * metrics and the fingerprint the server presented; rejects with HostKeyChanged when it differs from the pin.
+ * log in, collect, parse. `hostKey` = the pinned fingerprint ("" = trust this one). Resolves with the metrics, the
+ * fingerprint the server presented and the OS it turned out to be; rejects with HostKeyChanged when the key differs.
  */
-export function sshCollect(t: SshTarget, timeoutMs = 15000): Promise<{ metrics: SshMetrics; hostKey: string; ms: number }> {
+export function sshCollect(t: SshTarget, timeoutMs = 15000): Promise<SshResult> {
   return new Promise((resolve, reject) => {
     const c = new Client();
     const t0 = Date.now();
     let seen = "", done = false, keyChanged = false;
-    const finish = (e: unknown, v?: { metrics: SshMetrics; hostKey: string; ms: number }) => {
+    const finish = (e: unknown, v?: SshResult) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -156,23 +301,13 @@ export function sshCollect(t: SshTarget, timeoutMs = 15000): Promise<{ metrics: 
       if (e) reject(e);
       else resolve(v!);
     };
-    const timer = setTimeout(() => finish(Object.assign(new Error("timed out"), { level: "client-timeout" })), timeoutMs);
+    // Windows: PowerShell start-up + two CIM samples can take several seconds on the first run
+    const timer = setTimeout(() => finish(Object.assign(new Error("timed out"), { level: "client-timeout" })), timeoutMs + 10000);
     c.on("ready", () => {
-      c.exec(COLLECT, (err, stream) => {
-        if (err) return finish(err);
-        let out = "", errOut = "";
-        stream.on("data", (d: Buffer) => {
-          if (out.length < 256 * 1024) out += d.toString("utf8");
-        });
-        stream.stderr.on("data", (d: Buffer) => (errOut += d.toString("utf8").slice(0, 400)));
-        stream.on("close", () => {
-          try {
-            finish(null, { metrics: parseCollect(out), hostKey: seen, ms: Date.now() - t0 });
-          } catch (e) {
-            finish(new Error(errOut.trim().split("\n")[0] || (e as Error).message));
-          }
-        });
-      });
+      collectOn(c, t.os).then(
+        (r) => finish(null, { ...r, hostKey: seen, ms: Date.now() - t0 }),
+        (e) => finish(e),
+      );
     });
     c.on("error", (e) => finish(keyChanged ? new HostKeyChanged("主机密钥已变更，确认无误后在表单中「重新信任」") : e));
     const cfg: ConnectConfig = {

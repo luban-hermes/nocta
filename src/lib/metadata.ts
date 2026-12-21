@@ -48,6 +48,8 @@ function ldTypes(head: string): string[] {
   return [...out].slice(0, 12);
 }
 
+const isData = (u: string) => /^\s*data:image\//i.test(u);
+
 export function parseHtml(html: string, baseUrl: string): Omit<PageMeta, "ok" | "url"> {
   const head = html.slice(0, 300_000);
   const meta: Record<string, string> = {};
@@ -64,7 +66,9 @@ export function parseHtml(html: string, baseUrl: string): Omit<PageMeta, "ok" | 
     if (rel.split(/\s+/).includes("manifest") && a.href) manifest = a.href;
     if (!a.href || !/icon/.test(rel) || /mask-icon/.test(rel)) continue;
     const size = Math.max(...(a.sizes || "").split(/\s+/).map((x) => Number(x.split(/x/i)[0]) || 0), 0) || (rel.includes("apple-touch") ? 180 : 16);
-    const svg = a.type?.includes("svg") || /\.svg(\?|$)/i.test(a.href);
+    // v0.6.3: inline data: icons are kept (decoded locally later); oversized ones are dropped here
+    if (/^\s*data:/i.test(a.href) && (!/^\s*data:image\//i.test(a.href) || a.href.length > 3_000_000)) continue;
+    const svg = a.type?.includes("svg") || /\.svg(\?|$)/i.test(a.href) || /^\s*data:image\/svg/i.test(a.href);
     icons.push({ href: a.href, score: svg ? 400 : size });
   }
   // <base href> changes how relative hrefs resolve (some appliance UIs use it)
@@ -76,6 +80,7 @@ export function parseHtml(html: string, baseUrl: string): Omit<PageMeta, "ok" | 
   const abs = (u: string) => {
     if (!u) return "";
     try {
+      if (/^\s*data:/i.test(u)) return "";
       const r = new URL(u, base);
       return r.protocol === "http:" || r.protocol === "https:" ? r.toString() : "";
     } catch {
@@ -93,8 +98,8 @@ export function parseHtml(html: string, baseUrl: string): Omit<PageMeta, "ok" | 
     title: clip(decodeEntities(meta["og:title"] || meta["twitter:title"] || titleTag || ""), 200),
     description: clip(decodeEntities(meta["og:description"] || meta["description"] || meta["twitter:description"] || ""), 500),
     image: abs(meta["og:image"] || meta["og:image:url"] || meta["twitter:image"] || meta["twitter:image:src"] || ""),
-    favicon: abs(icons[0]?.href || "") || `${origin}/favicon.ico`,
-    icons: icons.map((i) => ({ url: abs(i.href), score: i.score })).filter((i) => i.url),
+    favicon: abs(icons.find((i) => !isData(i.href))?.href || "") || `${origin}/favicon.ico`,
+    icons: icons.map((i) => ({ url: isData(i.href) ? i.href.trim() : abs(i.href), score: i.score })).filter((i) => i.url),
     manifest: abs(manifest),
     siteName: clip(decodeEntities(meta["og:site_name"] || meta["application-name"] || ""), 80),
     type: (meta["og:type"] || "").toLowerCase(),

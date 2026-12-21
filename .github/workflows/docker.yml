@@ -154,6 +154,8 @@ jobs:
           docker logs nocta 2>&1 | tee run.log
           grep -Eq "migrations have been successfully applied|No pending migrations" run.log
           test -s data/nocta.db
+          # v0.6.3: Windows SSH monitors decode GBK (cmd.exe) output — needs full ICU in the image's node
+          docker exec nocta node -e "if (new TextDecoder('gbk').decode(Buffer.from([0xb2,0xbb,0xca,0xc7])) !== '不是') process.exit(1)"
           # first run: the setup page is reachable and asks for the code printed to the log
           curl -fsS localhost:3000/setup | grep -q '初始化码'
           code=$(sed -n 's/.*setup code: *\([A-Z0-9-]*\).*/\1/p' run.log | tail -1)

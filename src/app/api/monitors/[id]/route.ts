@@ -69,7 +69,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
     const mode = (data.mode as string | undefined) ?? m.mode;
     if (mode === "agent" && !m.token) data.token = newAgentToken();
     // another host (or 「重新信任」) → the next host key is trusted again
-    if (b.resetHostKey || (data.host != null && data.host !== m.host) || (data.port != null && data.port !== m.port)) data.sshHostKey = "";
+    if (b.resetHostKey || (data.host != null && data.host !== m.host) || (data.port != null && data.port !== m.port)) (data.sshHostKey = ""), (data.sshOs = "");
     if (mode === "ssh") {
       const host = (data.host as string | undefined) ?? m.host;
       if (!(await getSettings()).allowPrivateMonitors) {

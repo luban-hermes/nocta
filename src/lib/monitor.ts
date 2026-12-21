@@ -239,7 +239,7 @@ export async function createServerMonitor(input: { host: string; port?: number; 
 export const hasSshCreds = (m: Pick<Monitor, "sshAuth" | "sshPassword" | "sshKey">) => (m.sshAuth === "key" ? !!m.sshKey : !!m.sshPassword);
 
 /** the decrypted target of a monitor, optionally with unsaved form values on top (「测试」) */
-export function sshTargetOf(m: Pick<Monitor, "host" | "port" | "sshUser" | "sshAuth" | "sshPassword" | "sshKey" | "sshPassphrase" | "sshHostKey">, o: SshInput & { host?: string; port?: number; user?: string } = {}): SshTarget {
+export function sshTargetOf(m: Pick<Monitor, "host" | "port" | "sshUser" | "sshAuth" | "sshPassword" | "sshKey" | "sshPassphrase" | "sshHostKey"> & { sshOs?: string }, o: SshInput & { host?: string; port?: number; user?: string } = {}): SshTarget {
   const host = (o.host ?? m.host).trim();
   const port = Number(o.port ?? m.port) || 22;
   const same = host === m.host && port === m.port;
@@ -252,6 +252,7 @@ export function sshTargetOf(m: Pick<Monitor, "host" | "port" | "sshUser" | "sshA
     key: o.sshKey || decrypt(m.sshKey),
     passphrase: o.sshPassphrase || decrypt(m.sshPassphrase),
     hostKey: same ? m.sshHostKey : "",
+    os: same && (m.sshOs === "linux" || m.sshOs === "windows") ? m.sshOs : "",
   };
 }
 
@@ -290,7 +291,7 @@ async function pollSsh(id: string): Promise<{ ok: boolean; error?: string } | nu
   }
   try {
     await guardSshHost(m.host);
-    const { metrics: x, hostKey } = await sshCollect(sshTargetOf(m));
+    const { metrics: x, hostKey, os: sshOs } = await sshCollect(sshTargetOf(m));
     await prisma.$transaction([
       prisma.monitor.update({
         where: { id },
@@ -312,6 +313,7 @@ async function pollSsh(id: string): Promise<{ ok: boolean; error?: string } | nu
           status: "up",
           failCount: 0,
           ...(m.sshHostKey ? {} : { sshHostKey: hostKey }),
+          ...(m.sshOs === sshOs ? {} : { sshOs }),
         },
       }),
       prisma.metric.create({ data: { monitorId: id, cpu: x.cpu ?? 0, mem: x.mem ?? 0, disk: x.disk ?? 0, rxRate: x.rxRate, txRate: x.txRate } }),

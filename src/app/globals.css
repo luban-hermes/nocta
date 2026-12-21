@@ -990,3 +990,7 @@ img{max-width:100%}
 .set-col textarea{min-height:72px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
 /* v0.6.2: SSH private key field */
 .txa.ssh-key{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.45;min-height:96px;white-space:pre;overflow-x:auto}
+/* v0.6.3: single-colour currentColor SVG icons follow the theme (painted through a mask, not drawn black) */
+.tile img.mono-src{opacity:0}
+.tile .mono-ic{position:absolute;left:50%;top:50%;width:64%;height:64%;transform:translate(-50%,-50%);z-index:1;background:var(--text);-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-position:center;mask-position:center;-webkit-mask-size:contain;mask-size:contain;pointer-events:none}
+.tile.sm .mono-ic,.tile.xs .mono-ic{width:70%;height:70%}

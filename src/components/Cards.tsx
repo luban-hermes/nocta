@@ -26,9 +26,16 @@ export function Tile({ src, name, size, eager }: { src?: string; name: string; s
   const { ref, broken, onError } = useImgFallback(src);
   // v0.5.0: no letter placeholders — a neutral globe when no icon could be fetched
   void name;
+  // v0.6.3: single-colour currentColor SVGs (stored as *.m.svg) are painted with the theme text colour
+  const mono = !!src && /\.m\.svg(\?|$)/.test(src);
   return (
     <span className={cn("tile", size, src && !broken && "has-img")}>
-      {src && !broken ? <img ref={ref} src={src} alt="" loading={eager ? "eager" : "lazy"} decoding={eager ? "sync" : "async"} draggable={false} onError={onError} /> : <span className="tl"><OpenIcon size={size === "sm" || size === "xs" ? 14 : size === "lg" ? 30 : 24} strokeWidth={1.6} /></span>}
+      {src && !broken ? (
+        <>
+          <img ref={ref} src={src} alt="" className={mono ? "mono-src" : undefined} loading={eager ? "eager" : "lazy"} decoding={eager ? "sync" : "async"} draggable={false} onError={onError} />
+          {mono && <i className="mono-ic" aria-hidden="true" style={{ WebkitMaskImage: `url("${src}")`, maskImage: `url("${src}")` }} />}
+        </>
+      ) : <span className="tl"><OpenIcon size={size === "sm" || size === "xs" ? 14 : size === "lg" ? 30 : 24} strokeWidth={1.6} /></span>}
     </span>
   );
 }

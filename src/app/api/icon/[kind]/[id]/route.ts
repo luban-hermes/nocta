@@ -65,9 +65,11 @@ export async function POST(req: Request, { params }: Ctx) {
         return json(dto(r));
       }
       const url = (b.url ?? "").trim();
-      if (!/^https?:\/\//i.test(url)) return fail("请输入 http(s) 图片地址");
+      // v0.6.3: data:image/… is decoded locally (never fetched); only http(s) addresses are remembered
+      const data = /^data:image\//i.test(url);
+      if (!data && !/^https?:\/\//i.test(url)) return fail("请输入 http(s) 图片地址或 data:image/… 地址");
       file = await fetchCustomIcon(id, url);
-      favicon = url.slice(0, 500);
+      if (!data) favicon = url.slice(0, 500);
     }
     if (rec.iconCustom && rec.iconFile !== file) await removeIconFile(rec.iconFile);
     const data = { iconFile: file, iconCustom: true, iconCheckedAt: new Date(), ...(favicon ? { favicon } : {}) };

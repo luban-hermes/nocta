@@ -64,7 +64,67 @@ export const MIME: Record<ImgInfo["ext"], string> = { png: "image/png", jpg: "im
 type Img = { buf: Buffer; info: ImgInfo };
 type ImgResult = { img: Img; reason?: undefined } | { img: null; reason: string };
 
+/* ---------- data: URIs (v0.6.3): decoded locally, never fetched ---------- */
+const DATA_MIME = new Set(["image/svg+xml", "image/png", "image/x-icon", "image/vnd.microsoft.icon", "image/ico", "image/jpeg", "image/jpg", "image/pjpeg", "image/gif", "image/webp"]);
+
+/** percent-decode to bytes; a stray "%" that is not followed by two hex digits is kept as is */
+function pctBytes(s: string) {
+  const out: number[] = [];
+  const raw = Buffer.from(s, "utf8");
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (c === 0x25 && i + 2 < raw.length && /^[0-9a-f]{2}$/i.test(String.fromCharCode(raw[i + 1], raw[i + 2]))) {
+      out.push(parseInt(String.fromCharCode(raw[i + 1], raw[i + 2]), 16));
+      i += 2;
+    } else out.push(c);
+  }
+  return Buffer.from(out);
+}
+
+/** decode `data:image/…[;base64],…` (image types only, ≤ 1 MB) and validate it like a downloaded icon */
+export function decodeDataIcon(uri: string): ImgResult {
+  const m = /^\s*data:([^,]*),([\s\S]*)$/i.exec(uri);
+  if (!m) return { img: null, reason: "data: 地址格式无效" };
+  if (m[2].length > MAX_BYTES * 3) return { img: null, reason: "图片超过 1 MB" };
+  const params = m[1].split(";").map((x) => x.trim().toLowerCase());
+  if (!DATA_MIME.has(params[0])) return { img: null, reason: `不支持的图片类型（${params[0] || "未声明"}）` };
+  let buf: Buffer;
+  if (params.includes("base64")) {
+    const b64 = pctBytes(m[2]).toString("latin1").replace(/\s+/g, "");
+    if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(b64)) return { img: null, reason: "data: 地址的 base64 无效" };
+    buf = Buffer.from(b64, "base64");
+  } else buf = pctBytes(m[2]);
+  if (buf.length >= MAX_BYTES) return { img: null, reason: "图片超过 1 MB" };
+  const info = sniff(buf);
+  if (!info || info.w < 1) return { img: null, reason: "返回的不是图片" };
+  return { img: { buf, info } };
+}
+
+/**
+ * single-colour SVGs drawn with `currentColor` turn black inside <img> (invisible on the dark theme).
+ * Only currentColor + no other colour → `mono` (the UI paints it with the theme text colour via a CSS mask);
+ * currentColor mixed with real colours → currentColor becomes a neutral grey readable on both themes.
+ */
+export function monoSvg(buf: Buffer): { buf: Buffer; mono: boolean } {
+  const s = buf.toString("utf8");
+  if (!/currentcolor/i.test(s)) return { buf, mono: false };
+  const NEUTRAL = new Set(["none", "currentcolor", "transparent", "inherit", "initial", "unset"]);
+  let other = false;
+  for (const c of s.matchAll(/(?:^|[\s;"'{])(?:fill|stroke|stop-color|flood-color|lighting-color|color)\s*[=:]\s*["']?\s*([^"';}>\s]+)/gi))
+    if (!NEUTRAL.has(c[1].toLowerCase())) other = true;
+  if (!other) return { buf, mono: true };
+  return { buf: Buffer.from(s.replace(/currentcolor/gi, "#8b95a7")), mono: false };
+}
+
+/** stored file extension: monochrome SVGs get `.m.svg` so the UI knows to tint them */
+function storeAs(img: Img) {
+  if (img.info.ext !== "svg") return { buf: img.buf, ext: img.info.ext as string };
+  const { buf, mono } = monoSvg(img.buf);
+  return { buf, ext: mono ? "m.svg" : "svg" };
+}
+
 async function fetchImageR(url: string, timeoutMs = 6000): Promise<ImgResult> {
+  if (/^\s*data:/i.test(url)) return decodeDataIcon(url);
   try {
     const r = await safeFetch(url, { timeoutMs, maxBytes: MAX_BYTES, headers: { accept: "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5", "user-agent": UA } });
     if (r.status >= 400) return { img: null, reason: `HTTP ${r.status}` };
@@ -184,7 +244,8 @@ export async function saveHostIconR(pageUrl: string, meta?: Partial<PageMeta>, e
   if (!host) return { file: "", reason: "地址无效" };
   const { img, reason } = await discoverIconR(pageUrl, meta, extra);
   if (!img) return { file: "", reason };
-  return { file: await writeIcon(hostFile(host, img.info.ext), img.buf), reason: "" };
+  const st = storeAs(img);
+  return { file: await writeIcon(hostFile(host, st.ext), st.buf), reason: "" };
 }
 
 export async function saveHostIcon(pageUrl: string, meta?: Partial<PageMeta>, extra: string[] = []) {
@@ -194,13 +255,15 @@ export async function saveHostIcon(pageUrl: string, meta?: Partial<PageMeta>, ex
 export async function saveCustomIcon(id: string, buf: Buffer) {
   const info = sniff(buf);
   if (!info) throw new Error("不是有效的图片（支持 PNG / JPG / GIF / WebP / ICO / SVG）");
-  return writeIcon(`u_${id}_${randomBytes(4).toString("hex")}.${info.ext}`, buf);
+  const st = storeAs({ buf, info });
+  return writeIcon(`u_${id}_${randomBytes(4).toString("hex")}.${st.ext}`, st.buf);
 }
 
 export async function fetchCustomIcon(id: string, url: string) {
   const { img, reason } = await fetchImageR(url, 8000);
   if (!img) throw new Error(`无法从该地址获取图片：${reason}`);
-  return writeIcon(`u_${id}_${randomBytes(4).toString("hex")}.${img.info.ext}`, img.buf);
+  const st = storeAs(img);
+  return writeIcon(`u_${id}_${randomBytes(4).toString("hex")}.${st.ext}`, st.buf);
 }
 
 export async function removeIconFile(name: string) {

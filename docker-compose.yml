@@ -1,6 +1,6 @@
 services:
   nocta:
-    image: ghcr.io/luban-hermes/nocta:latest   # 或固定版本：ghcr.io/luban-hermes/nocta:0.6.2
+    image: ghcr.io/luban-hermes/nocta:latest   # 或固定版本：ghcr.io/luban-hermes/nocta:0.6.3
     # build: .            # or build locally from source
     container_name: nocta
     restart: unless-stopped

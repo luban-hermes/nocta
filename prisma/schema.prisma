@@ -129,6 +129,8 @@ model Monitor {
   sshPassphrase String    @default("")
   /// pinned host key fingerprint (SHA256:…), trusted on first use
   sshHostKey    String    @default("")
+  /// v0.6.3: OS detected on the last successful SSH poll ("linux" / "windows"; "" = detect)
+  sshOs         String    @default("")
   token         String?   @unique
   hostname      String    @default("")
   os            String    @default("")
