@@ -3,7 +3,7 @@ import { prisma } from "./db";
 import { getSettings } from "./settings";
 import { pollMonitor } from "./monitor";
 import { ensureDefaultCategories } from "./bookmarks";
-import { backfillIcons } from "./icons";
+import { backfillIcons, rekeyPortIcons } from "./icons";
 import { runScheduledBackup } from "./backup";
 import { ensureSortGaps } from "./sortgaps";
 import { ensureSetupCode } from "./setupcode";
@@ -66,7 +66,15 @@ export async function startScheduler() {
   }
   // icons for bookmarks created before the icon cache existed (runs in the background)
   // v0.5.0: then the cover images of existing contents are cached locally (one job after the other, not both at once)
-  setTimeout(() => void backfillIcons().then(() => backfillCovers()), 3000);
+  // v0.6.4: first give bookmarks on a non-default port their own icon file (see rekeyPortIcons)
+  setTimeout(
+    () =>
+      void rekeyPortIcons()
+        .catch((e) => console.error("[nocta] icon re-key failed", e))
+        .then(() => backfillIcons())
+        .then(() => backfillCovers()),
+    3000,
+  );
   if (g.__noctaScheduler) return;
   const state = { running: new Set<string>(), lastPrune: 0, timer: undefined as unknown as NodeJS.Timeout };
   g.__noctaScheduler = state;

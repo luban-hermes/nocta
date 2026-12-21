@@ -60,8 +60,8 @@ export async function POST(req: Request, { params }: Ctx) {
     } else {
       const b = (await req.json().catch(() => ({}))) as { url?: string; refetch?: boolean };
       if (b.refetch) {
-        const { rec: r, reason } = await refreshIconR(kind, id);
-        if (!r?.iconFile) return fail(`没有找到可用的图标：${reason || "未知原因"}`);
+        const { rec: r, reason } = await refreshIconR(kind, id, undefined, { keepOnFail: true });
+        if (!r?.iconFile || reason) return fail(`没有找到可用的图标：${reason || "未知原因"}`);
         return json(dto(r));
       }
       const url = (b.url ?? "").trim();

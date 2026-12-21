@@ -10,7 +10,7 @@
 | 33 | SSH 登录监控 Windows 主机：错误提示乱码；支持 Windows（PowerShell 采集） | ✅ 代码 + 单测 + 模拟服务器 |
 | — | 版本号 0.6.3、README / compose、CI smoke 检查 GBK 解码 | ✅ |
 | — | e2e v063 8/8；回归 reg050 30/30、v050 12/12、v060 8/8、v062 11/11 | ✅ |
-| — | 合并 main / CI / tag / Release / 线上实例 | ⏳ |
+| — | 合并 main / CI / tag / Release / 线上实例 | ✅ main 1e5d813，CI 50820307641，tag + Release v0.6.3 |
 
 ## 32 data: 图标
 

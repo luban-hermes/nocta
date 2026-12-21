@@ -126,7 +126,7 @@ function storeAs(img: Img) {
 async function fetchImageR(url: string, timeoutMs = 6000): Promise<ImgResult> {
   if (/^\s*data:/i.test(url)) return decodeDataIcon(url);
   try {
-    const r = await safeFetch(url, { timeoutMs, maxBytes: MAX_BYTES, headers: { accept: "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5", "user-agent": UA } });
+    const r = await safeFetch(url, { timeoutMs, maxBytes: MAX_BYTES, sameHostRetry: true, headers: { accept: "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5", "user-agent": UA } });
     if (r.status >= 400) return { img: null, reason: `HTTP ${r.status}` };
     if (r.buf.length >= MAX_BYTES) return { img: null, reason: "图片超过 1 MB" };
     const info = sniff(r.buf);
@@ -143,7 +143,7 @@ async function fetchImage(url: string, timeoutMs = 6000): Promise<Img | null> {
 
 async function manifestIcons(url: string): Promise<IconCandidate[]> {
   try {
-    const r = await safeFetch(url, { timeoutMs: 5000, maxBytes: 128 * 1024, headers: { accept: "application/manifest+json,application/json" } });
+    const r = await safeFetch(url, { timeoutMs: 5000, maxBytes: 128 * 1024, sameHostRetry: true, headers: { accept: "application/manifest+json,application/json" } });
     if (r.status >= 400) return [];
     const j = JSON.parse(r.text) as { icons?: { src?: string; sizes?: string; type?: string; purpose?: string }[] };
     return (j.icons ?? [])
@@ -157,13 +157,19 @@ async function manifestIcons(url: string): Promise<IconCandidate[]> {
   }
 }
 
-const hostOf = (u: string) => {
+/**
+ * the icon cache key: host name plus a non-default port (v0.6.4). Self-hosted apps often share one IP
+ * (192.168.1.5:3000 Grafana, :8317 CLIProxyAPI, :5001 DSM …) — keyed by the name alone they overwrote each
+ * other's file and the backfill fetched one of them for all. Default ports keep the old key (no re-fetch).
+ */
+export const iconKey = (u: string) => {
   try {
-    return new URL(u).hostname.replace(/^www\./, "");
+    return new URL(u).host.replace(/^www\./, "");
   } catch {
     return "";
   }
 };
+const hostOf = iconKey;
 
 /** IP literal in a private range, or a LAN-only name — never sent to public icon services */
 export async function isLanHost(host: string) {
@@ -189,7 +195,14 @@ export const FALLBACK_PATHS: [string, number][] = [
  */
 export async function discoverIconR(pageUrl: string, meta?: Partial<PageMeta>, extra: string[] = []): Promise<{ img: Img | null; reason: string }> {
   const u = new URL(pageUrl);
-  const page = meta?.icons ? meta : await fetchMeta(u.origin + "/").catch(() => null);
+  // v0.6.4: without metadata (「重新抓取图标」, backfill) read the bookmark's own page — a site saved as
+  // /management.html or /grafana/ declares its icons there — and the home page when that declares none
+  let page: Partial<PageMeta> | null | undefined = meta?.icons ? meta : null;
+  if (!page) {
+    const own = await fetchMeta(pageUrl).catch(() => null);
+    const home = own?.icons?.length || u.pathname === "/" ? null : await fetchMeta(u.origin + "/").catch(() => null);
+    page = home?.icons?.length ? { ...home, icons: [...(own?.icons ?? []), ...home.icons], manifest: own?.manifest || home.manifest } : own;
+  }
   const cands: IconCandidate[] = [...(page?.icons ?? [])];
   if (page?.manifest) cands.push(...(await manifestIcons(page.manifest)));
   // the page may have redirected to another origin (DSM :5000 → https :5001); try both
@@ -294,14 +307,17 @@ export async function refreshIcon(kind: IconKind, id: string, meta?: Partial<Pag
 }
 
 /** like refreshIcon, plus a short reason when no icon was found (shown in the 「重新抓取图标」 toast) */
-export async function refreshIconR(kind: IconKind, id: string, meta?: Partial<PageMeta>): Promise<{ rec: Site | Content | null; reason: string }> {
+export async function refreshIconR(kind: IconKind, id: string, meta?: Partial<PageMeta>, opts: { keepOnFail?: boolean } = {}): Promise<{ rec: Site | Content | null; reason: string }> {
   const rec = kind === "site" ? await prisma.site.findUnique({ where: { id } }) : await prisma.content.findUnique({ where: { id } });
   if (!rec) return { rec: null, reason: "书签不存在" };
   const { file, reason } = await saveHostIconR(rec.url, meta, rec.favicon ? [rec.favicon] : []).catch((e) => ({ file: "", reason: fetchErrorReason(e) }));
-  const data = { iconFile: file, iconCustom: false, iconCheckedAt: new Date() };
+  // v0.6.4: a failed 「重新抓取图标」 keeps the icon the bookmark already had (it used to be wiped); custom
+  // icons are still discarded, as asked
+  const keep = opts.keepOnFail && !file && !rec.iconCustom && rec.iconFile && (await readIcon(rec.iconFile)) ? rec.iconFile : "";
+  const data = { iconFile: file || keep, iconCustom: false, iconCheckedAt: new Date() };
   if (rec.iconCustom && rec.iconFile) await removeIconFile(rec.iconFile);
   const out = kind === "site" ? await prisma.site.update({ where: { id }, data }) : await prisma.content.update({ where: { id }, data });
-  return { rec: out, reason };
+  return { rec: out, reason: file ? "" : reason || "未找到图标" };
 }
 
 /** forget earlier failures of bookmarks without an icon and run the backfill again (network settings changed) */
@@ -313,6 +329,48 @@ export async function retryMissingIcons() {
 }
 
 const g = globalThis as unknown as { __noctaIconJob?: Promise<void> | null };
+
+/**
+ * v0.6.4 one-off: up to v0.6.3 every port of one host shared a single icon file (and the backfill fetched one
+ * of them for all). Bookmarks on a non-default port whose file still has the old name are fetched again under
+ * their own key; when that fails they keep what they had. Runs before the normal backfill; cheap when done.
+ */
+export async function rekeyPortIcons() {
+  const pick = { id: true, url: true, favicon: true, iconFile: true };
+  const where = { iconCustom: false, iconFile: { startsWith: "h_" }, url: { contains: ":" } };
+  const [sites, contents] = await Promise.all([prisma.site.findMany({ where, select: pick }), prisma.content.findMany({ where, select: pick })]);
+  const groups = new Map<string, { url: string; favicons: Set<string>; sites: string[]; contents: string[] }>();
+  for (const [kind, list] of [["site", sites], ["content", contents]] as const)
+    for (const r of list) {
+      let u: URL;
+      try {
+        u = new URL(r.url);
+      } catch {
+        continue;
+      }
+      if (!u.port) continue; // default port: key unchanged
+      const key = iconKey(r.url);
+      if (r.iconFile.replace(/\.(m\.svg|[a-z]+)$/, "") === hostFile(key, "x").replace(/\.x$/, "")) continue; // already rekeyed
+      const e = groups.get(key) ?? { url: r.url, favicons: new Set<string>(), sites: [], contents: [] };
+      if (r.favicon) e.favicons.add(r.favicon);
+      (kind === "site" ? e.sites : e.contents).push(r.id);
+      groups.set(key, e);
+    }
+  const jobs = [...groups.values()];
+  const worker = async () => {
+    for (let j = jobs.shift(); j; j = jobs.shift()) {
+      const file = await saveHostIcon(j.url, undefined, [...j.favicons]).catch(() => "");
+      if (!file) continue;
+      const data = { iconFile: file, iconCheckedAt: new Date() };
+      if (j.sites.length) await bgWrite(() => prisma.site.updateMany({ where: { id: { in: j.sites }, iconCustom: false }, data }));
+      if (j.contents.length) await bgWrite(() => prisma.content.updateMany({ where: { id: { in: j.contents }, iconCustom: false }, data }));
+    }
+  };
+  if (jobs.length) {
+    await Promise.all([worker(), worker(), worker()]);
+    console.log(`[nocta] icons: ${groups.size} host:port group(s) re-keyed`);
+  }
+}
 
 /** background backfill: bookmarks without a cached icon (never tried, or last try > 3 days ago) */
 export function backfillIcons() {

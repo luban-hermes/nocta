@@ -85,6 +85,10 @@ export type SafeFetchOpts = {
   scope?: FetchScope;
   /** override the settings (tests / proxy check) */
   net?: Partial<Net>;
+  /** v0.6.4: when a redirect to ANOTHER host cannot be reached (an app whose configured public URL /
+   *  Tailscale name does not resolve from here — e.g. Grafana root_url), retry the same path on the
+   *  host the request started from (once). For page / icon discovery only, never for monitors. */
+  sameHostRetry?: boolean;
 };
 
 const isNetErr = (e: unknown) => !(e instanceof BlockedHostError);
@@ -103,12 +107,24 @@ export async function safeFetch(url: string, opts: SafeFetchOpts = {}) {
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const t0 = Date.now();
   let viaProxy = conf.mode === "all";
+  const start = new URL(url);
+  let retried = false;
   try {
     let current = url;
     for (let hop = 0; hop <= maxRedirects; hop++) {
       const u = new URL(current);
       if (u.protocol !== "http:" && u.protocol !== "https:") throw new BlockedHostError("只支持 http/https");
-      const { direct: mustDirect } = await checkHost(u.hostname, conf.policy, conf.mode !== "off");
+      let mustDirect: boolean;
+      try {
+        ({ direct: mustDirect } = await checkHost(u.hostname, conf.policy, conf.mode !== "off"));
+      } catch (e) {
+        // unresolvable redirect target → same path on the starting host (policy blocks are never retried)
+        const back = opts.sameHostRetry && !retried && hop > 0 && u.host !== start.host && e instanceof BlockedHostError && /^无法解析/.test(e.message);
+        if (!back) throw e;
+        retried = true;
+        current = start.origin + u.pathname + u.search;
+        continue;
+      }
       const once = async (useProxy: boolean, signal: AbortSignal) =>
         ufetch(u, {
           redirect: "manual",
@@ -121,10 +137,9 @@ export async function safeFetch(url: string, opts: SafeFetchOpts = {}) {
             ...opts.headers,
           },
         });
-      let res: Awaited<ReturnType<typeof ufetch>>;
-      if (mustDirect || conf.mode === "off") res = await once(false, ctrl.signal);
-      else if (viaProxy) res = await once(true, ctrl.signal);
-      else {
+      const send = async (): Promise<Awaited<ReturnType<typeof ufetch>>> => {
+        if (mustDirect || conf.mode === "off") return once(false, ctrl.signal);
+        if (viaProxy) return once(true, ctrl.signal);
         // fallback mode: direct gets half of the remaining time, then the proxy
         const left = timeoutMs - (Date.now() - t0);
         const sub = new AbortController();
@@ -132,15 +147,25 @@ export async function safeFetch(url: string, opts: SafeFetchOpts = {}) {
         const onAbort = () => sub.abort();
         ctrl.signal.addEventListener("abort", onAbort);
         try {
-          res = await once(false, sub.signal);
+          return await once(false, sub.signal);
         } catch (e) {
           if (ctrl.signal.aborted || !isNetErr(e)) throw e;
           viaProxy = true;
-          res = await once(true, ctrl.signal);
+          return await once(true, ctrl.signal);
         } finally {
           clearTimeout(subTimer);
           ctrl.signal.removeEventListener("abort", onAbort);
         }
+      };
+      let res: Awaited<ReturnType<typeof ufetch>>;
+      try {
+        res = await send();
+      } catch (e) {
+        // the redirect target resolves but does not answer (name / port only valid elsewhere)
+        if (!(opts.sameHostRetry && !retried && hop > 0 && u.host !== start.host) || ctrl.signal.aborted || !isNetErr(e)) throw e;
+        retried = true;
+        current = start.origin + u.pathname + u.search;
+        continue;
       }
       if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
         current = new URL(res.headers.get("location")!, u).toString();

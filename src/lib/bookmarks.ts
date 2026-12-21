@@ -212,12 +212,30 @@ export async function autoKind(u: URL, meta?: PageMeta): Promise<Verdict & { met
   return { kind: rule.conf >= 0.55 ? rule.kind : "site", conf: rule.conf, why: `${rule.why} (fallback)`, meta: m };
 }
 
-export async function addByUrl(raw: string, force?: "site" | "content", hint: { title?: string; categoryId?: string } = {}) {
+/**
+ * v0.6.4: an address typed without http(s):// is tried as https first; self-hosted apps on a port
+ * (192.168.1.5:3000, grafana.lan:3000) often speak plain http only — when https cannot connect at all,
+ * http is tried and kept if it answers. Explicit schemes are never changed.
+ */
+export async function resolveTyped(raw: string): Promise<{ u: URL; meta: PageMeta } | null> {
   const u = normalizeUrl(raw);
-  if (!u) throw new Error("这不是一个有效的网址");
-  const auto = force ? null : await autoKind(u);
+  if (!u) return null;
+  const meta = await fetchMeta(u.toString());
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw.trim()) || u.protocol !== "https:" || meta.ok || !meta.error) return { u, meta };
+  if (/^blocked|内网|无法解析|域名无法解析|只支持/.test(meta.error)) return { u, meta };
+  const h = new URL(u.toString());
+  h.protocol = "http:";
+  const m2 = await fetchMeta(h.toString());
+  return !m2.error || /^blocked/.test(m2.error) ? { u: h, meta: m2 } : { u, meta };
+}
+
+export async function addByUrl(raw: string, force?: "site" | "content", hint: { title?: string; categoryId?: string } = {}) {
+  const typed = await resolveTyped(raw);
+  if (!typed) throw new Error("这不是一个有效的网址");
+  const u = typed.u;
+  const auto = force ? null : await autoKind(u, typed.meta);
   const kind = force ?? auto!.kind;
-  const meta = auto?.meta;
+  const meta = auto?.meta ?? typed.meta;
   const title = clip(hint.title ?? "", 200) || undefined;
   if (kind === "site") {
     const r = await createSiteFromUrl(u, { title, categoryId: hint.categoryId, meta });

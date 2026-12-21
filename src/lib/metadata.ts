@@ -139,12 +139,74 @@ export async function fetchMeta(url: string): Promise<PageMeta> {
 const BLOCKED_TITLE =
   /^(just a moment|attention required|access denied|forbidden|403 forbidden|404 not found|error|robot check|are you a robot\??|security check|captcha|one more step|请稍候|安全验证|人机验证|验证码|出错啦|访问受限|访问被拒绝|页面不存在)[\s.!！…]*($|[|_\-–—:：])|(^|[_\s-])(验证码|captcha)([_\s-]|$)|出错啦/i;
 
+/**
+ * v0.6.4: self-hosted apps whose address answers with JSON / plain text (an API root such as CLIProxyAPI's `/`)
+ * have no <head>; their web UI lives on another path. Tried in this order, same origin only, first HTML page
+ * that has a title or declares an icon wins.
+ */
+export const UI_PATHS = ["/management.html", "/index.html", "/ui/", "/web/", "/admin/", "/dashboard/", "/app/", "/login"];
+
+const isHtml = (ct: string, text: string) => /html|xhtml/i.test(ct) || (!/json|javascript|css/i.test(ct) && /^\s*(<!--[\s\S]*?-->\s*)*<(!doctype\s+html|html|head)\b/i.test(text));
+
+/** a readable name from a JSON API root: {"name": …} / {"title": …} / {"message": "CLI Proxy API Server"} … */
+export function titleFromJson(text: string): string {
+  let j: unknown;
+  try {
+    j = JSON.parse(text.slice(0, 64 * 1024));
+  } catch {
+    return "";
+  }
+  if (!j || typeof j !== "object" || Array.isArray(j)) return "";
+  const o = j as Record<string, unknown>;
+  const JUNK = /^(ok|success|succeeded|true|false|healthy|running|alive|up|pong|hello|hello world|welcome|not found|unauthorized|forbidden|error|null|undefined)[.!]?$/i;
+  for (const k of ["title", "name", "app_name", "appName", "application", "app", "service", "product", "server", "message", "msg", "description"]) {
+    const v = o[k];
+    if (typeof v !== "string") continue;
+    const t = v.trim().replace(/\s+/g, " ");
+    if (t.length < 2 || t.length > 80 || JUNK.test(t) || /^[a-z]+:\/\//i.test(t) || /^[\d\s.:-]+$/.test(t)) continue;
+    return t;
+  }
+  return "";
+}
+
+type Fetched = Awaited<ReturnType<typeof safeFetch>>;
+
+async function uiPage(origin: string): Promise<{ res: Fetched; parsed: ReturnType<typeof parseHtml> } | null> {
+  const tries = await Promise.all(
+    UI_PATHS.map(async (p) => {
+      try {
+        const r = await safeFetch(origin + p, { timeoutMs: 5000, maxBytes: 512 * 1024, sameHostRetry: true });
+        if (r.status >= 400 || new URL(r.url).origin !== origin) return null;
+        const ct = r.headers.get("content-type") ?? "";
+        if (!isHtml(ct, r.text)) return null;
+        const parsed = parseHtml(r.text, r.url);
+        if (!parsed.title.trim() && !parsed.icons?.length) return null;
+        if (BLOCKED_TITLE.test(parsed.title.trim())) return null;
+        return { res: r, parsed };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return tries.find(Boolean) ?? null;
+}
+
 async function fetchPage(url: string): Promise<PageMeta> {
   try {
-    const res = await safeFetch(url, { timeoutMs: 8000 });
+    const res = await safeFetch(url, { timeoutMs: 8000, sameHostRetry: true });
     const ct = res.headers.get("content-type") ?? "";
     if (!/html|xml/i.test(ct) && !/^\s*</.test(res.text)) {
-      return { url: res.url, title: domainOf(res.url), description: "", image: /image\//.test(ct) ? res.url : "", favicon: `${new URL(res.url).origin}/favicon.ico`, siteName: "", type: "", text: "", ok: res.status < 400 };
+      const origin = new URL(res.url).origin;
+      const base = { url: res.url, description: "", image: "", siteName: "", type: "", text: "", ok: res.status < 400 };
+      if (/image\//.test(ct)) return { ...base, title: domainOf(res.url), image: res.url, favicon: `${origin}/favicon.ico` };
+      // JSON / text API root: name from the JSON, icon + title from the app's web UI page (v0.6.4)
+      const ui = await uiPage(origin);
+      const jsonTitle = /json/i.test(ct) || /^\s*\{/.test(res.text) ? titleFromJson(res.text) : "";
+      if (ui) {
+        const p = ui.parsed;
+        return { ...base, ok: base.ok || ui.res.status < 400, title: p.title || jsonTitle || domainOf(res.url), description: p.description, siteName: p.siteName, favicon: p.favicon, icons: p.icons, manifest: p.manifest };
+      }
+      return { ...base, title: jsonTitle || domainOf(res.url), favicon: `${origin}/favicon.ico` };
     }
     const parsed = parseHtml(res.text, res.url);
     // anti-bot / captcha / error interstitials (Cloudflare, bilibili, WAFs …) — keep only the favicon

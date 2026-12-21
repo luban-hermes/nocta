@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
-import { createSiteFromUrl } from "@/lib/bookmarks";
+import { createSiteFromUrl, resolveTyped } from "@/lib/bookmarks";
 import { siteDTO } from "@/lib/data";
 import { body, fail, json } from "@/lib/http";
 import { normalizeUrl } from "@/lib/utils";
@@ -19,6 +19,7 @@ export async function POST(req: Request) {
     const withIcon = await refreshIcon("site", s.id).catch(() => null);
     return json(siteDTO(withIcon ?? s), 201);
   }
-  const { site } = await createSiteFromUrl(u, { name: b.name, categoryId: b.categoryId });
+  const typed = await resolveTyped(b.url ?? "");
+  const { site } = await createSiteFromUrl(typed?.u ?? u, { name: b.name, categoryId: b.categoryId, meta: typed?.meta });
   return json(siteDTO(site), 201);
 }

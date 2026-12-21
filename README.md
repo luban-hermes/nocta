@@ -28,7 +28,7 @@
 | **书签小工具** | 「系统设置 → 导入导出」里把「存到夜航」拖到浏览器书签栏，在任意网页点一下即可存为站点或收藏（未登录时先登录再回来） |
 | **后台** | 首次打开进入「初始化向导」设置管理员密码；分类拖动排序、书签管理（自定义下拉框、批量移动）、**系统设置**（AI、公开访问、监控、时区、密码，保存即生效，敏感项加密存储） |
 | **封面** | 收藏内容的封面图同样缓存到数据卷（≤ 3 MB，校验图片类型与内容），按文件名长期缓存；抓取失败时退回原图地址；包含在备份里 |
-| **图标** | 服务端抓取并缓存站点图标到数据卷（apple-touch-icon → manifest → `<link rel=icon>` 最大尺寸（含内联 `data:` 图标） → `/favicon.ico` → 公共图标服务兜底），不再热链；可上传图片 / 填图片地址（http(s) 或 `data:image/…`）/ 一键重新抓取；单色 `currentColor` SVG 图标随主题着色 |
+| **图标** | 服务端抓取并缓存站点图标到数据卷（apple-touch-icon → manifest → `<link rel=icon>` 最大尺寸（含内联 `data:` 图标） → `/favicon.ico` → 公共图标服务兜底；地址只返回 JSON 的自托管服务会去读它的网页界面，同一 IP 不同端口各存各的图标），不再热链；可上传图片 / 填图片地址（http(s) 或 `data:image/…`）/ 一键重新抓取；单色 `currentColor` SVG 图标随主题着色 |
 | **整理** | 卡片右键（手机长按）菜单：打开、新标签打开、编辑、置顶、移动到分类、复制链接、重新抓取图标、删除；站点、收藏、分类都能像手机桌面一样拖动排序 |
 | **多链接站点** | 一个站点可有主链接 + 多个备用链接（如国内 / 海外线路）；在你的浏览器里检测哪个能打开，主链接打不开时左键自动打开可用的备用链接；右键「打开」列出全部链接和在线状态 |
 | **S3 备份** | 设置 + 全部书签 / 分类 / 监控及历史 + 图标，备份到任意 S3 兼容存储（AWS S3 / Cloudflare R2 / MinIO / B2…）；手动或每天 / 每周定时、保留份数、一键恢复（恢复前自动再备份一次） |
@@ -64,7 +64,7 @@ docker logs nocta 2>&1 | grep "setup code"
 ```yaml
 services:
   nocta:
-    image: ghcr.io/luban-hermes/nocta:latest   # 或固定版本：ghcr.io/luban-hermes/nocta:0.6.3
+    image: ghcr.io/luban-hermes/nocta:latest   # 或固定版本：ghcr.io/luban-hermes/nocta:0.6.4
     # build: .            # or build locally from source
     container_name: nocta
     restart: unless-stopped
@@ -92,7 +92,7 @@ docker compose logs nocta | grep "setup code"   # 初始化码
 | 标签 | 含义 |
 |---|---|
 | `latest` | main 分支最新构建 |
-| `0.6.3`、`0.6.2` … | 某个发布版本（不会再变） |
+| `0.6.4`、`0.6.3` … | 某个发布版本（不会再变） |
 | `0.6`、`0.5` … | 该小版本线的最新补丁版本 |
 | `sha-xxxxxxx` | 某次提交的构建 |
 
