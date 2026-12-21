@@ -12,7 +12,7 @@ export const CMD_GBK_ERR = Buffer.from("274c435f414c4c2720b2bbcac7c4dab2bfbbf2cd
  * v0.6.3: `windows` emulates OpenSSH for Windows — "cmd" (GBK error for anything but powershell) or "powershell"
  * (English "is not recognized" error); `powershell -EncodedCommand …` answers with `winJson`. `log` records commands.
  */
-export function startSshServer(opts: { hostKey: string; pubKeys: string[]; password?: string; windows?: { shell: "cmd" | "powershell"; winJson: string; psMissing?: boolean }; log?: string[] }) {
+export function startSshServer(opts: { hostKey: string; pubKeys: string[]; password?: string; windows?: { shell: "cmd" | "powershell"; winJson: string; psMissing?: boolean }; log?: string[]; port?: number }) {
   const allowed = opts.pubKeys.map((k) => utils.parseKey(k) as ReturnType<typeof utils.parseKey> & { getPublicSSH(): Buffer; verify(d: Buffer, s: Buffer, h?: string): boolean; type: string });
   const eq = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
   const srv = new Server({ hostKeys: [opts.hostKey] }, (client) => {
@@ -65,5 +65,5 @@ export function startSshServer(opts: { hostKey: string; pubKeys: string[]; passw
       })
       .on("error", () => {});
   });
-  return new Promise<{ port: number; close: () => void }>((r) => srv.listen(0, "127.0.0.1", () => r({ port: (srv.address() as AddressInfo).port, close: () => srv.close() })));
+  return new Promise<{ port: number; close: () => void }>((r) => srv.listen(opts.port ?? 0, "127.0.0.1", () => r({ port: (srv.address() as AddressInfo).port, close: () => srv.close() })));
 }

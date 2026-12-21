@@ -9,7 +9,7 @@
 | 32 | `data:` 内联图标被丢弃（内网应用「ChatGPT2API」只有字母 / 地球图标）；单色 `currentColor` SVG 在深色主题下看不见 | ✅ 代码 + 单测 |
 | 33 | SSH 登录监控 Windows 主机：错误提示乱码；支持 Windows（PowerShell 采集） | ✅ 代码 + 单测 + 模拟服务器 |
 | — | 版本号 0.6.3、README / compose、CI smoke 检查 GBK 解码 | ✅ |
-| — | e2e + 回归 | ⏳ |
+| — | e2e v063 8/8；回归 reg050 30/30、v050 12/12、v060 8/8、v062 11/11 | ✅ |
 | — | 合并 main / CI / tag / Release / 线上实例 | ⏳ |
 
 ## 32 data: 图标
@@ -54,3 +54,33 @@
 - `tests/ssh.e2e.ts` 28 项仍全部通过（Linux 路径不变）。
 - PowerShell 脚本本身：在沙箱里用 PowerShell 7.4（Linux arm64）配合 `tests/sshwin-cim-stub.ps1`（模拟 Get-CimInstance 返回值）运行，输出 JSON 正确（CPU 10%、网卡排除 isatap、系统盘过滤 `DeviceID='C:'`、中文 Caption）；无 CIM 时输出全空 JSON 不报错。
 - **未在真实 Windows 主机上测试**（沙箱没有 Windows）。Windows PowerShell 5.1 与 7 的差异已尽量规避（只用 5.1 也有的语法与 CIM 类）。
+
+## e2e（Playwright，`/workspace/work/pw/v063.mjs`，全新数据 :3405）
+
+本机 `127.0.0.1:3398` 的页面 head 与 ChatGPT2API 相同（只有内联百分号编码 SVG，没有 /favicon.ico），开启「允许抓取内网地址」：
+
+| 步骤 | 结果 |
+|---|---|
+| 添加书签 → 图标保存为 `h_….m.svg`，内容与原 SVG 完全一致，`image/svg+xml` + CSP sandbox；data: 从未被当作网络请求 | ✅ |
+| 「重新抓取图标」成功 | ✅ |
+| 深色主题站点卡片：图标像素平均亮度 219（背景 31），近黑像素 0 | ✅ |
+| 浅色主题站点卡片：图标像素平均亮度 46（背景 250） | ✅ |
+| 深色主题 ⌘K 结果行：图标亮度 211（背景 45） | ✅ |
+| 「图标地址」填 `data:image/svg+xml;base64,…`（彩色）→ 保存为普通 `.svg`，不写入 favicon 字段；`data:text/html` 被拒绝；重新抓取回到单色图标 | ✅ |
+| 模拟 Windows（cmd.exe 默认 shell，GBK 报错）SSH 服务器：「测试连接」成功，主机 WIN-E2E；添加监控后状态 up，CPU 23.4%、内存 75%、磁盘 50%，系统「Microsoft Windows 11 专业版 · 10.0.22631」 | ✅ |
+| 同一服务器错误密码 → 「认证失败（…）」，无乱码 | ✅ |
+
+截图：`work/pw063/`（tile-dark / tile-light / cmdk-dark / win-monitor）。
+
+## 回归（2026-12-21）
+
+`work/v050/restart-all.sh` 重新生成测试服务器，依赖 moto :9200（bucket `nocta-bk`）、封面服务 :3302、mock AI :9301/:9302。顺序：reg050（干净数据）→ v050 → v060 → v062，全部通过，测试脚本未改动：
+
+| 脚本 | 结果 |
+|---|---|
+| `work/pw/reg050.mjs` | 30 / 30 |
+| `work/pw/v050.mjs` | 12 / 12 |
+| `work/pw/v060.mjs` | 8 / 8 |
+| `work/pw/v062.mjs` | 11 / 11 |
+
+单元 / 集成：dataicon 30/30、sshwin 26/26、ssh 28/28、icons-lan 18/18、fetch 21/21、netpolicy 95/95。`npm run build`、`tsc --noEmit` 通过。
