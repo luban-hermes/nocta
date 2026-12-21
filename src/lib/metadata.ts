@@ -1,5 +1,5 @@
 import "server-only";
-import { adminFetch as safeFetch } from "./ssrf";
+import { adminFetch as safeFetch, fetchErrorReason } from "./ssrf";
 import { clip, domainOf } from "./utils";
 
 export interface IconCandidate { url: string; score: number }
@@ -67,10 +67,16 @@ export function parseHtml(html: string, baseUrl: string): Omit<PageMeta, "ok" | 
     const svg = a.type?.includes("svg") || /\.svg(\?|$)/i.test(a.href);
     icons.push({ href: a.href, score: svg ? 400 : size });
   }
+  // <base href> changes how relative hrefs resolve (some appliance UIs use it)
+  const baseHref = head.match(/<base\b[^>]*\bhref\s*=\s*["']?([^"'\s>]+)/i)?.[1];
+  let base = baseUrl;
+  try {
+    if (baseHref) base = new URL(decodeEntities(baseHref), baseUrl).toString();
+  } catch {}
   const abs = (u: string) => {
     if (!u) return "";
     try {
-      const r = new URL(u, baseUrl);
+      const r = new URL(u, base);
       return r.protocol === "http:" || r.protocol === "https:" ? r.toString() : "";
     } catch {
       return "";
@@ -154,7 +160,7 @@ async function fetchPage(url: string): Promise<PageMeta> {
       type: "",
       text: "",
       ok: false,
-      error: e instanceof Error ? e.message : String(e),
+      error: fetchErrorReason(e),
     };
   }
 }

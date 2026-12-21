@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { canView, requireAdmin } from "@/lib/auth";
 import { contentDTO, siteDTO } from "@/lib/data";
 import { fail, json } from "@/lib/http";
-import { fetchCustomIcon, readIcon, refreshIcon, removeIconFile, saveCustomIcon } from "@/lib/icons";
+import { fetchCustomIcon, readIcon, refreshIconR, removeIconFile, saveCustomIcon } from "@/lib/icons";
 
 type Ctx = { params: Promise<{ kind: string; id: string }> };
 export const dynamic = "force-dynamic";
@@ -60,8 +60,8 @@ export async function POST(req: Request, { params }: Ctx) {
     } else {
       const b = (await req.json().catch(() => ({}))) as { url?: string; refetch?: boolean };
       if (b.refetch) {
-        const r = await refreshIcon(kind, id);
-        if (!r?.iconFile) return fail("没有找到可用的图标，已退回为文字图标");
+        const { rec: r, reason } = await refreshIconR(kind, id);
+        if (!r?.iconFile) return fail(`没有找到可用的图标：${reason || "未知原因"}`);
         return json(dto(r));
       }
       const url = (b.url ?? "").trim();

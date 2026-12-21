@@ -65,7 +65,7 @@ function Admin({ initial, view }: { initial: AdminData; view?: AdminView }) {
     <>
       <Starfield />
       <header className="topbar glass">
-        <Link className="brand" href="/admin">
+        <Link className="brand" href="/" aria-label="返回首页">
           <BrandOrb />
           <span>夜航后台</span>
           <span className="brand-tag">Nocta</span>

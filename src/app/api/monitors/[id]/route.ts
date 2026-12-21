@@ -3,7 +3,8 @@ import { getSettings } from "@/lib/settings";
 import { isAdmin, requireAdmin } from "@/lib/auth";
 import { monitorsWithStats } from "@/lib/data";
 import { body, fail, json } from "@/lib/http";
-import { clampInterval, newAgentToken } from "@/lib/monitor";
+import { checkServerSsh, clampInterval, newAgentToken, sshData, type SshInput } from "@/lib/monitor";
+import { assertPublicHost } from "@/lib/ssrf";
 import { normalizeUrl } from "@/lib/utils";
 import type { MonitorDetail } from "@/lib/types";
 
@@ -36,7 +37,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
   const { id } = await params;
   const m = await prisma.monitor.findUnique({ where: { id } });
   if (!m) return fail("监控不存在", 404);
-  const b = await body<{ name?: string; url?: string; interval?: number; paused?: boolean; method?: string; expectStatus?: number | null; timeoutMs?: number; host?: string; port?: number; sshUser?: string; rotateToken?: boolean }>(req);
+  const b = await body<{ name?: string; url?: string; interval?: number; paused?: boolean; method?: string; expectStatus?: number | null; timeoutMs?: number; host?: string; port?: number; sshUser?: string; rotateToken?: boolean; resetHostKey?: boolean } & SshInput>(req);
   const data: Record<string, unknown> = {};
   if (b.name != null) data.name = b.name.trim().slice(0, 60) || m.name;
   if (b.interval != null) data.interval = clampInterval(b.interval);
@@ -60,8 +61,30 @@ export async function PATCH(req: Request, { params }: Ctx) {
     if (b.port != null && b.port > 0 && b.port < 65536) data.port = Number(b.port);
     if (b.sshUser != null) data.sshUser = b.sshUser.trim().slice(0, 32) || "root";
     if (b.rotateToken) data.token = newAgentToken();
+    try {
+      Object.assign(data, sshData(b, m));
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : "SSH 凭据无效");
+    }
+    const mode = (data.mode as string | undefined) ?? m.mode;
+    if (mode === "agent" && !m.token) data.token = newAgentToken();
+    // another host (or 「重新信任」) → the next host key is trusted again
+    if (b.resetHostKey || (data.host != null && data.host !== m.host) || (data.port != null && data.port !== m.port)) data.sshHostKey = "";
+    if (mode === "ssh") {
+      const host = (data.host as string | undefined) ?? m.host;
+      if (!(await getSettings()).allowPrivateMonitors) {
+        try {
+          await assertPublicHost(host.replace(/^\[|\]$/g, ""));
+        } catch (e) {
+          return fail(e instanceof Error ? e.message : "不允许监控内网地址");
+        }
+      }
+    }
   }
   await prisma.monitor.update({ where: { id }, data });
+  // connection details changed → poll right away
+  const touched = ["host", "port", "sshUser", "mode", "sshAuth", "sshPassword", "sshKey", "sshPassphrase", "sshHostKey"].some((k) => k in data) || (b.paused === false);
+  if (m.kind === "server" && ((data.mode as string | undefined) ?? m.mode) === "ssh" && touched) void checkServerSsh(id).catch(() => {});
   return json({ ok: true });
 }
 

@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
+import { lookup } from "node:dns/promises";
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Content, Site } from "@prisma/client";
@@ -7,7 +8,8 @@ import { prisma } from "./db";
 import { bgWrite } from "./bgwrite";
 import { fetchMeta, type IconCandidate, type PageMeta } from "./metadata";
 import { dataSubdir } from "./paths";
-import { adminFetch as safeFetch } from "./ssrf";
+import { adminFetch as safeFetch, fetchErrorReason } from "./ssrf";
+import { INTERNAL_NAME, isPrivateAddr, parseIp } from "./netpolicy";
 import { iconChanged } from "./iconver";
 
 /*
@@ -59,16 +61,24 @@ export function sniff(buf: Buffer): ImgInfo | null {
 
 export const MIME: Record<ImgInfo["ext"], string> = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp", ico: "image/x-icon", svg: "image/svg+xml" };
 
-async function fetchImage(url: string, timeoutMs = 6000): Promise<{ buf: Buffer; info: ImgInfo } | null> {
+type Img = { buf: Buffer; info: ImgInfo };
+type ImgResult = { img: Img; reason?: undefined } | { img: null; reason: string };
+
+async function fetchImageR(url: string, timeoutMs = 6000): Promise<ImgResult> {
   try {
     const r = await safeFetch(url, { timeoutMs, maxBytes: MAX_BYTES, headers: { accept: "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5", "user-agent": UA } });
-    if (r.status >= 400 || r.buf.length >= MAX_BYTES) return null;
+    if (r.status >= 400) return { img: null, reason: `HTTP ${r.status}` };
+    if (r.buf.length >= MAX_BYTES) return { img: null, reason: "图片超过 1 MB" };
     const info = sniff(r.buf);
-    if (!info || info.w < 1) return null;
-    return { buf: r.buf, info };
-  } catch {
-    return null;
+    if (!info || info.w < 1) return { img: null, reason: "返回的不是图片" };
+    return { img: { buf: r.buf, info } };
+  } catch (e) {
+    return { img: null, reason: fetchErrorReason(e) };
   }
+}
+
+async function fetchImage(url: string, timeoutMs = 6000): Promise<Img | null> {
+  return (await fetchImageR(url, timeoutMs)).img;
 }
 
 async function manifestIcons(url: string): Promise<IconCandidate[]> {
@@ -95,24 +105,49 @@ const hostOf = (u: string) => {
   }
 };
 
+/** IP literal in a private range, or a LAN-only name — never sent to public icon services */
+export async function isLanHost(host: string) {
+  const h = host.replace(/^\[|\]$/g, "");
+  if (parseIp(h)) return isPrivateAddr(h);
+  if (INTERNAL_NAME.test(h) || !h.includes(".")) return true;
+  const addrs = await lookup(h, { all: true }).catch(() => []);
+  return addrs.some((a) => isPrivateAddr(a.address));
+}
+
+/** well-known paths tried when the page declares nothing usable (also for pages that fail to load) */
+export const FALLBACK_PATHS: [string, number][] = [
+  ["/apple-touch-icon.png", 179],
+  ["/apple-touch-icon-precomposed.png", 178],
+  ["/favicon.png", 33],
+  ["/favicon.svg", 300],
+  ["/favicon.ico", 32],
+];
+
 /**
  * find the clearest icon of a site: apple-touch-icon, manifest icons, <link rel=icon> (largest),
- * /favicon.ico, then public icon services as a fallback. Returns the image or null.
+ * well-known paths, then public icon services (public hosts only). `reason` says why nothing was found.
  */
-export async function discoverIcon(pageUrl: string, meta?: Partial<PageMeta>, extra: string[] = []) {
+export async function discoverIconR(pageUrl: string, meta?: Partial<PageMeta>, extra: string[] = []): Promise<{ img: Img | null; reason: string }> {
   const u = new URL(pageUrl);
   const page = meta?.icons ? meta : await fetchMeta(u.origin + "/").catch(() => null);
   const cands: IconCandidate[] = [...(page?.icons ?? [])];
   if (page?.manifest) cands.push(...(await manifestIcons(page.manifest)));
-  cands.push({ url: `${u.origin}/apple-touch-icon.png`, score: 179 }, { url: `${u.origin}/favicon.ico`, score: 32 });
+  // the page may have redirected to another origin (DSM :5000 → https :5001); try both
+  const origins = new Set([u.origin]);
+  try {
+    if (page?.url) origins.add(new URL(page.url).origin);
+  } catch {}
+  for (const o of origins) for (const [p, score] of FALLBACK_PATHS) cands.push({ url: o + p, score });
   for (const e of extra) if (e) cands.push({ url: e, score: 150 });
   const seen = new Set<string>();
-  const list = cands.sort((a, b) => b.score - a.score).filter((c) => !seen.has(c.url) && seen.add(c.url)).slice(0, 7);
+  const list = cands.sort((a, b) => b.score - a.score).filter((c) => !seen.has(c.url) && seen.add(c.url)).slice(0, 10);
 
-  const got = (await Promise.all(list.map((c) => fetchImage(c.url)))).filter(Boolean) as { buf: Buffer; info: ImgInfo }[];
+  const res = await Promise.all(list.map((c) => fetchImageR(c.url)));
+  const got = res.map((r) => r.img).filter(Boolean) as Img[];
   // prefer vector, then the widest raster (≥ 32px counts as "clear enough")
   let best = got.sort((a, b) => b.info.w - a.info.w)[0] ?? null;
-  if (!best || best.info.w < 32) {
+  const lan = await isLanHost(u.hostname);
+  if ((!best || best.info.w < 32) && !lan) {
     const host = u.hostname;
     for (const svc of [`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=128`, `https://icons.duckduckgo.com/ip3/${encodeURIComponent(host)}.ico`]) {
       const r = await fetchImage(svc);
@@ -120,7 +155,16 @@ export async function discoverIcon(pageUrl: string, meta?: Partial<PageMeta>, ex
       if (best && best.info.w >= 32) break;
     }
   }
-  return best;
+  if (best) return { img: best, reason: "" };
+  // the most telling reason: the page itself, else the first network error, else the first answer
+  const pageErr = page && page.ok === false && page.error && !/^blocked/.test(page.error) ? page.error : "";
+  const reasons = res.map((r) => r.reason).filter(Boolean) as string[];
+  const net = reasons.find((r) => !/^HTTP |不是图片|超过/.test(r));
+  return { img: null, reason: pageErr || net || reasons[0] || "页面没有声明图标" };
+}
+
+export async function discoverIcon(pageUrl: string, meta?: Partial<PageMeta>, extra: string[] = []) {
+  return (await discoverIconR(pageUrl, meta, extra)).img;
 }
 
 async function writeIcon(name: string, buf: Buffer) {
@@ -135,12 +179,16 @@ async function writeIcon(name: string, buf: Buffer) {
 /** files fetched for a host are shared by every bookmark on that host */
 export const hostFile = (host: string, ext: string) => `h_${createHash("sha1").update(host).digest("hex").slice(0, 16)}.${ext}`;
 
-export async function saveHostIcon(pageUrl: string, meta?: Partial<PageMeta>, extra: string[] = []) {
+export async function saveHostIconR(pageUrl: string, meta?: Partial<PageMeta>, extra: string[] = []): Promise<{ file: string; reason: string }> {
   const host = hostOf(pageUrl);
-  if (!host) return "";
-  const img = await discoverIcon(pageUrl, meta, extra);
-  if (!img) return "";
-  return writeIcon(hostFile(host, img.info.ext), img.buf);
+  if (!host) return { file: "", reason: "地址无效" };
+  const { img, reason } = await discoverIconR(pageUrl, meta, extra);
+  if (!img) return { file: "", reason };
+  return { file: await writeIcon(hostFile(host, img.info.ext), img.buf), reason: "" };
+}
+
+export async function saveHostIcon(pageUrl: string, meta?: Partial<PageMeta>, extra: string[] = []) {
+  return (await saveHostIconR(pageUrl, meta, extra)).file;
 }
 
 export async function saveCustomIcon(id: string, buf: Buffer) {
@@ -150,8 +198,8 @@ export async function saveCustomIcon(id: string, buf: Buffer) {
 }
 
 export async function fetchCustomIcon(id: string, url: string) {
-  const img = await fetchImage(url, 8000);
-  if (!img) throw new Error("无法从该地址获取图片");
+  const { img, reason } = await fetchImageR(url, 8000);
+  if (!img) throw new Error(`无法从该地址获取图片：${reason}`);
   return writeIcon(`u_${id}_${randomBytes(4).toString("hex")}.${img.info.ext}`, img.buf);
 }
 
@@ -179,12 +227,26 @@ export async function refreshIcon(kind: "site", id: string, meta?: Partial<PageM
 export async function refreshIcon(kind: "content", id: string, meta?: Partial<PageMeta>): Promise<Content | null>;
 export async function refreshIcon(kind: IconKind, id: string, meta?: Partial<PageMeta>): Promise<Site | Content | null>;
 export async function refreshIcon(kind: IconKind, id: string, meta?: Partial<PageMeta>): Promise<Site | Content | null> {
+  return (await refreshIconR(kind, id, meta)).rec;
+}
+
+/** like refreshIcon, plus a short reason when no icon was found (shown in the 「重新抓取图标」 toast) */
+export async function refreshIconR(kind: IconKind, id: string, meta?: Partial<PageMeta>): Promise<{ rec: Site | Content | null; reason: string }> {
   const rec = kind === "site" ? await prisma.site.findUnique({ where: { id } }) : await prisma.content.findUnique({ where: { id } });
-  if (!rec) return null;
-  const file = await saveHostIcon(rec.url, meta, rec.favicon ? [rec.favicon] : []).catch(() => "");
+  if (!rec) return { rec: null, reason: "书签不存在" };
+  const { file, reason } = await saveHostIconR(rec.url, meta, rec.favicon ? [rec.favicon] : []).catch((e) => ({ file: "", reason: fetchErrorReason(e) }));
   const data = { iconFile: file, iconCustom: false, iconCheckedAt: new Date() };
   if (rec.iconCustom && rec.iconFile) await removeIconFile(rec.iconFile);
-  return kind === "site" ? prisma.site.update({ where: { id }, data }) : prisma.content.update({ where: { id }, data });
+  const out = kind === "site" ? await prisma.site.update({ where: { id }, data }) : await prisma.content.update({ where: { id }, data });
+  return { rec: out, reason };
+}
+
+/** forget earlier failures of bookmarks without an icon and run the backfill again (network settings changed) */
+export async function retryMissingIcons() {
+  const where = { iconFile: "", iconCustom: false };
+  await bgWrite(() => prisma.site.updateMany({ where, data: { iconCheckedAt: null } }));
+  await bgWrite(() => prisma.content.updateMany({ where, data: { iconCheckedAt: null } }));
+  return backfillIcons();
 }
 
 const g = globalThis as unknown as { __noctaIconJob?: Promise<void> | null };

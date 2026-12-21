@@ -44,6 +44,9 @@ type Net = { policy: Policy; mode: ProxyMode; proxy: Dispatcher | null };
 
 const g = globalThis as unknown as { __noctaDirect?: Agent; __noctaProxy?: { key: string; d: Dispatcher } };
 const direct = () => (g.__noctaDirect ??= new Agent({ connections: 16 }));
+/** v0.6.2: private / whitelisted destinations (NAS, routers, self-hosted apps) mostly use self-signed or
+ *  IP-only certificates — accept them there. Public destinations always verify TLS. */
+const directLan = () => ((g as { __noctaLan?: Agent }).__noctaLan ??= new Agent({ connections: 16, connect: { rejectUnauthorized: false } }));
 
 export function makeProxyDispatcher(url: string, password = ""): Dispatcher {
   const c = parseProxyUrl(url, password);
@@ -110,7 +113,7 @@ export async function safeFetch(url: string, opts: SafeFetchOpts = {}) {
         ufetch(u, {
           redirect: "manual",
           signal,
-          dispatcher: useProxy ? conf.proxy! : direct(),
+          dispatcher: useProxy ? conf.proxy! : mustDirect ? directLan() : direct(),
           headers: {
             "user-agent": "Mozilla/5.0 (compatible; NoctaBot/0.1; +https://github.com/luban-hermes/nocta)",
             accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
@@ -152,6 +155,24 @@ export async function safeFetch(url: string, opts: SafeFetchOpts = {}) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+const TLS_CODES = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_TLS|SSL|EPROTO/i;
+
+/** short Chinese reason for a failed fetch (shown in the icon refresh toast) */
+export function fetchErrorReason(e: unknown): string {
+  if (e instanceof BlockedHostError) return /内网/.test(e.message) ? `${e.message}（可在「系统设置 → 网络抓取」允许）` : e.message;
+  const err = e as { name?: string; message?: string; code?: string; cause?: { code?: string; message?: string } };
+  const code = err?.cause?.code ?? err?.code ?? "";
+  const msg = `${err?.cause?.message ?? ""} ${err?.message ?? ""}`;
+  if (err?.name === "AbortError" || /abort|timeout|UND_ERR_.*TIMEOUT|ETIMEDOUT/i.test(code + msg)) return "连接超时";
+  if (code === "ECONNREFUSED") return "连接被拒绝（端口未开放）";
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "域名无法解析";
+  if (code === "EHOSTUNREACH" || code === "ENETUNREACH") return "主机不可达";
+  if (code === "ECONNRESET" || code === "UND_ERR_SOCKET") return "连接被重置";
+  if (/bad port/i.test(msg)) return "该端口被浏览器标准禁止抓取";
+  if (TLS_CODES.test(code) || /certificate|ssl|tls/i.test(msg)) return "HTTPS 证书无法验证";
+  return (err?.message ?? String(e)).slice(0, 60) || "请求失败";
 }
 
 /** fetch done for the admin (add / edit / refresh, agent tools, import + background backfill) */

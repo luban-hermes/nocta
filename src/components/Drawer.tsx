@@ -10,6 +10,7 @@ import { useToast } from "./ui/toast";
 import { Cover, Gauge, LinkDot, LinkLatency, STATUS_LABEL, StatusDot, Ticks, Tile } from "./Cards";
 import { SortItem, SortList } from "./ui/sortable";
 import { openSite, probeAll, siteLinks } from "@/lib/linkprobe";
+import { SshFields, emptySsh, sshBody, type SshForm } from "./SshFields";
 import { CatIcon, CloseIcon, CopyIcon, GripIcon, PlusIcon, RefreshIcon, UploadIcon, WarnIcon } from "./Icons";
 
 export type DrawerTarget = { type: "site" | "content" | "monitor"; id: string; edit?: boolean } | null;
@@ -346,7 +347,10 @@ function MonitorView({ m, admin, onClose, refresh }: { m: MonitorDTO; admin: boo
   const toast = useToast();
   const { busy, run, dialog } = useAction(refresh);
   const [detail, setDetail] = useState<MonitorDetail | null>(null);
-  const [editing, setEditing] = useState(false);
+  const sshMon = m.kind === "server" && m.mode === "ssh";
+  // an SSH monitor without credentials (e.g. created by the AI 助手) opens straight in the form
+  const [editing, setEditing] = useState(admin && sshMon && !!m.ssh && !(m.sshAuth === "key" ? m.ssh.key : m.ssh.password));
+  const [ssh, setSsh] = useState<SshForm>(emptySsh(m.kind === "server" && m.mode !== "ssh" ? "agent" : "ssh", m.sshAuth ?? "password"));
   const [f, setF] = useState({ name: m.name, url: m.url, interval: m.interval, expectStatus: m.expectStatus ?? "", timeoutMs: m.timeoutMs, method: m.method, host: m.host, port: m.port, sshUser: m.sshUser });
   const [origin, setOrigin] = useState("");
   useEffect(() => setOrigin(location.origin), []);
@@ -377,8 +381,8 @@ function MonitorView({ m, admin, onClose, refresh }: { m: MonitorDTO; admin: boo
             className="f-grid mt-5"
             onSubmit={(e) => {
               e.preventDefault();
-              const body = m.kind === "server" ? { name: f.name, interval: Number(f.interval), host: f.host, port: Number(f.port), sshUser: f.sshUser } : { name: f.name, url: f.url, interval: Number(f.interval), expectStatus: f.expectStatus === "" ? null : Number(f.expectStatus), timeoutMs: Number(f.timeoutMs), method: f.method };
-              void run("save", () => api(`/api/monitors/${m.id}`, { method: "PATCH", body }), "已保存").then((ok) => ok && setEditing(false));
+              const body = m.kind === "server" ? { name: f.name, interval: Number(f.interval), host: f.host, port: Number(f.port), sshUser: f.sshUser, ...sshBody(ssh) } : { name: f.name, url: f.url, interval: Number(f.interval), expectStatus: f.expectStatus === "" ? null : Number(f.expectStatus), timeoutMs: Number(f.timeoutMs), method: f.method };
+              void run("save", () => api(`/api/monitors/${m.id}`, { method: "PATCH", body }), "已保存").then((ok) => ok && (setEditing(false), setSsh((v) => ({ ...v, sshPassword: "", sshKey: "", sshPassphrase: "" }))));
             }}
           >
             <Field label="名称"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
@@ -397,8 +401,19 @@ function MonitorView({ m, admin, onClose, refresh }: { m: MonitorDTO; admin: boo
                 <Field label="主机"><Input value={f.host} onChange={(e) => setF({ ...f, host: e.target.value })} /></Field>
                 <Field label="SSH 端口"><Input type="number" value={f.port} onChange={(e) => setF({ ...f, port: Number(e.target.value) })} /></Field>
                 <Field label="SSH 用户"><Input value={f.sshUser} onChange={(e) => setF({ ...f, sshUser: e.target.value })} /></Field>
-                <Field label="上报间隔（秒）"><Input type="number" min={10} value={f.interval} onChange={(e) => setF({ ...f, interval: Number(e.target.value) })} /></Field>
+                <Field label={ssh.mode === "ssh" ? "检查间隔（秒）" : "上报间隔（秒）"}><Input type="number" min={10} value={f.interval} onChange={(e) => setF({ ...f, interval: Number(e.target.value) })} /></Field>
               </div>
+            )}
+            {m.kind === "server" && (
+              <SshFields v={ssh} set={setSsh} saved={m.ssh} target={() => ({ id: m.id, host: f.host, port: Number(f.port), user: f.sshUser })} />
+            )}
+            {m.kind === "server" && ssh.mode === "ssh" && m.ssh?.hostKey && (
+              <Field label="主机密钥">
+                <div className="f-2">
+                  <code className="truncate" title={m.ssh.hostKey} style={{ fontSize: 12, alignSelf: "center" }}>{m.ssh.hostKey}</code>
+                  <Button type="button" loading={busy === "trust"} onClick={async () => (await dialog.confirm({ title: "重新信任主机密钥？", message: "下次连接时记住服务器出示的新密钥。", confirmText: "重新信任" })) && run("trust", () => api(`/api/monitors/${m.id}`, { method: "PATCH", body: { resetHostKey: true } }), "已重新信任")}>重新信任</Button>
+                </div>
+              </Field>
             )}
             <div className="f-2">
               <Button type="button" onClick={() => setEditing(false)}>取消</Button>
@@ -429,7 +444,7 @@ function MonitorView({ m, admin, onClose, refresh }: { m: MonitorDTO; admin: boo
                 <div><span>最后上报</span><b>{ago(m.lastReportAt)}</b></div>
               </div>
             </Section>
-            {admin && (
+            {admin && !sshMon && (
               <Section title="安装探针">
                 <p style={{ fontSize: 13, color: "var(--text3)", margin: "0 4px 8px" }}>在服务器上运行</p>
                 <pre className="code">{cmd || "加载中…"}</pre>
@@ -470,7 +485,9 @@ function MonitorView({ m, admin, onClose, refresh }: { m: MonitorDTO; admin: boo
       </div>
       {admin && (
         <div className="d-actions">
-          {m.kind === "http" ? (
+          {sshMon ? (
+            <Button variant="primary" loading={busy === "check"} onClick={() => run("check", async () => { const r = await api<{ ok: boolean; error?: string }>(`/api/monitors/${m.id}/check`, { method: "POST" }); await load(); if (!r.ok) throw new Error(r.error || "连接失败"); }, "检查完成")}>立即检查</Button>
+          ) : m.kind === "http" ? (
             <Button variant="primary" loading={busy === "check"} onClick={() => run("check", () => api(`/api/monitors/${m.id}/check`, { method: "POST" }).then(load), "检查完成")}>立即检查</Button>
           ) : (
             <Button variant="primary" onClick={() => copyText(sshCmd).then(() => toast("已复制 SSH 命令"))}>复制 SSH</Button>

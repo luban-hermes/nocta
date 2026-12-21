@@ -9,6 +9,7 @@ import { Field, Input } from "./ui/input";
 import { useToast } from "./ui/toast";
 import { ContentCard, MonitorCard, SiteCard } from "./Cards";
 import { CloseIcon, LinkIcon, PlusIcon } from "./Icons";
+import { SshFields, emptySsh, sshBody, type SshForm } from "./SshFields";
 
 type Mode = "bookmark" | "http" | "server";
 type AddResult = { kind: "site"; site: SiteDTO; usedAi: boolean; fetched: boolean; similar?: { id: string; name: string } | null } | { kind: "content"; content: ContentDTO; usedAi: boolean; fetched: boolean };
@@ -33,6 +34,7 @@ export function AddDialog({ open, onClose, refresh, onAdded, aiEnabled }: { open
   const [err, setErr] = useState("");
   const [res, setRes] = useState<AddResult | null>(null);
   const [mon, setMon] = useState<MonitorDTO | null>(null);
+  const [ssh, setSsh] = useState<SshForm>(emptySsh());
 
   useEffect(() => {
     if (open) {
@@ -42,6 +44,7 @@ export function AddDialog({ open, onClose, refresh, onAdded, aiEnabled }: { open
       setErr("");
       setRes(null);
       setMon(null);
+      setSsh(emptySsh());
     }
   }, [open]);
 
@@ -64,9 +67,10 @@ export function AddDialog({ open, onClose, refresh, onAdded, aiEnabled }: { open
           return;
         }
       } else {
-        const m = await api<MonitorDTO>("/api/monitors", { body: mode === "server" ? { kind: "server", ssh: url, name: name || undefined, interval: Math.min(interval, 300) } : { kind: "http", url, name: name || undefined, interval } });
+        const m = await api<MonitorDTO>("/api/monitors", { body: mode === "server" ? { kind: "server", ssh: url, name: name || undefined, interval: ssh.mode === "ssh" ? interval : Math.min(interval, 300), ...sshBody(ssh) } : { kind: "http", url, name: name || undefined, interval } });
         setMon(m);
         toast("监控已添加");
+        setSsh(emptySsh());
       }
       setUrl("");
       await refresh();
@@ -85,7 +89,7 @@ export function AddDialog({ open, onClose, refresh, onAdded, aiEnabled }: { open
         <p className="sub">{mode === "bookmark" ? "收藏网站或文章，自动整理归类" : mode === "http" ? "检查网站或 API 是否在线" : "查看服务器的 CPU、内存和磁盘"}</p>
         <div className="seg mt-4" role="group" aria-label="类型">
           {MODES.map((m) => (
-            <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => { setMode(m.id); setErr(""); setRes(null); setMon(null); setIntervalSec(m.id === "server" ? 30 : 60); }}>
+            <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => { setMode(m.id); setErr(""); setRes(null); setMon(null); setIntervalSec(m.id === "server" && ssh.mode === "agent" ? 30 : 60); }}>
               {mode === m.id && <motion.span layoutId="seg-pill" className="seg-pill" transition={{ type: "spring", stiffness: 500, damping: 38 }} />}
               {m.label}
             </button>
@@ -113,9 +117,10 @@ export function AddDialog({ open, onClose, refresh, onAdded, aiEnabled }: { open
           {mode !== "bookmark" && (
             <div className="f-2">
               <Field label="名称（可选）"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-              <Field label={mode === "server" ? "上报间隔（秒）" : "检查间隔（秒）"}><Input type="number" min={10} value={interval} onChange={(e) => setIntervalSec(Number(e.target.value))} /></Field>
+              <Field label={mode === "server" && ssh.mode === "agent" ? "上报间隔（秒）" : "检查间隔（秒）"}><Input type="number" min={10} value={interval} onChange={(e) => setIntervalSec(Number(e.target.value))} /></Field>
             </div>
           )}
+          {mode === "server" && <SshFields v={ssh} set={(v) => { if (v.mode !== ssh.mode) setIntervalSec(v.mode === "agent" ? 30 : 60); setSsh(v); }} target={() => (url.trim() ? { ssh: url } : (setErr("请先填写 SSH 地址"), null))} />}
           {mode === "bookmark" && (
             <div className="a-ex">
               {["github.com/vercel/next.js", "excalidraw.com", "www.youtube.com/watch?v=dQw4w9WgXcQ"].map((u) => (

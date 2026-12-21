@@ -345,15 +345,19 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "add_monitor",
-    description: "添加监控：kind=http 监控网址 / API（url）；kind=server 监控服务器（ssh 字符串如 ssh root@1.2.3.4 -p 2222，绝不要密码）。",
-    parameters: { type: "object", properties: { kind: { type: "string", enum: ["http", "server"] }, url: { type: "string" }, ssh: { type: "string" }, name: { type: "string" }, interval: { type: "number", description: "秒" } }, required: ["kind"] },
+    description: "添加监控：kind=http 监控网址 / API（url）；kind=server 监控服务器（ssh 字符串如 ssh root@1.2.3.4 -p 2222）。服务器默认 mode=ssh（夜航通过 SSH 登录采集，无需安装）；mode=agent 为探针推送（显示安装命令）。绝不在对话中索取或接收密码 / 私钥：创建后告诉用户点开该监控，在表单里填写凭据。",
+    parameters: { type: "object", properties: { kind: { type: "string", enum: ["http", "server"] }, mode: { type: "string", enum: ["ssh", "agent"] }, url: { type: "string" }, ssh: { type: "string" }, name: { type: "string" }, interval: { type: "number", description: "秒" } }, required: ["kind"] },
     async run(a) {
       try {
         if (a.kind === "server") {
           const p = parseSsh(str(a.ssh || a.url, 300));
           if (!p) return { result: { error: "无法识别 SSH 地址，例如：ssh root@203.0.113.50 -p 2222" } };
-          const m = monitorDTO(await createServerMonitor({ ...p, name: str(a.name, 60) || undefined, interval: Number(a.interval) || undefined }), {}, true);
-          return { result: { added: "server", id: m.id, name: m.name, note: "已显示探针安装命令" }, cards: [{ type: "install", monitor: m }], effects: [{ type: "monitor", item: m }] };
+          // credentials never pass through the chat: only host / port / user are taken here
+          const mode = a.mode === "agent" ? "agent" : "ssh";
+          const m = monitorDTO(await createServerMonitor({ ...p, mode, name: str(a.name, 60) || undefined, interval: Number(a.interval) || undefined }), {}, true);
+          if (mode === "ssh")
+            return { result: { added: "server", mode: "ssh", id: m.id, name: m.name, note: "已创建。请用户点开该监控，在表单中填写 SSH 密码或私钥（不要在对话里发送）" }, cards: [{ type: "items", monitors: [m] }], effects: [{ type: "monitor", item: m }] };
+          return { result: { added: "server", mode: "agent", id: m.id, name: m.name, note: "已显示探针安装命令" }, cards: [{ type: "install", monitor: m }], effects: [{ type: "monitor", item: m }] };
         }
         const u = normalizeUrl(str(a.url, 2000));
         if (!u) return { result: { error: "请输入有效的 http(s) 地址" } };

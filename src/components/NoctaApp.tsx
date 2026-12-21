@@ -18,7 +18,7 @@ import { AddDialog } from "./AddDialog";
 import { Assistant } from "./Assistant";
 import { ArrowUpIcon, CatIcon, CopyIcon, EditIcon, ExternalIcon, LinkIcon, MoveIcon, OpenIcon, PinIcon, PinOffIcon, PlusIcon, RefreshIcon, SearchIcon, SwapIcon, TrashIcon } from "./Icons";
 import { probeAll, siteLinks } from "@/lib/linkprobe";
-import { VirtualGrid, VirtualMasonry, useEntrance } from "./ui/virtual";
+import { VirtualGrid, VirtualMasonry, gridGeo, masonryGeo, useEntrance } from "./ui/virtual";
 import type { AgentEffect } from "@/lib/agent-types";
 
 type Tab = "sites" | "contents" | "monitors";
@@ -74,7 +74,7 @@ type MenuFor<T> = (item: T, x: number, y: number) => void;
 
 /** the site grid of one category; remounted per category so its first cards play the entrance */
 function SitesBlock({ sites, total, sortable, onReorder, menu, failover }: { sites: SiteDTO[]; total: number; sortable: boolean; onReorder: (ids: string[], moved: { id: string }) => void; menu: MenuFor<SiteDTO>; failover: boolean }) {
-  const ent = useEntrance();
+  const ent = useEntrance(gridGeo);
   const ids = useMemo(() => sites.map((s) => s.id), [sites]);
   const group = useMemo(() => {
     const pinned = new Set(sites.filter((s) => s.pinned).map((s) => s.id));
@@ -100,7 +100,7 @@ function SitesBlock({ sites, total, sortable, onReorder, menu, failover }: { sit
 }
 
 function ContentsBlock({ contents, sortable, onReorder, menu, open, jump }: { contents: ContentDTO[]; sortable: boolean; onReorder: (ids: string[], moved: { id: string }) => void; menu: MenuFor<ContentDTO>; open: (c: ContentDTO) => void; jump: { id: string; n: number } | null }) {
-  const ent = useEntrance();
+  const ent = useEntrance(masonryGeo);
   const ids = useMemo(() => contents.map((c) => c.id), [contents]);
   const group = useMemo(() => {
     const pinned = new Set(contents.filter((c) => c.pinned).map((c) => c.id));
@@ -324,16 +324,33 @@ function App({ initial }: { initial: AppData }) {
   const prefetchContents = () => {
     if (dataRef.current.partial?.contents) void loadList("content");
   };
+  /** v0.6.2: jump (not smooth-scroll) back to the top of the list *before* the new list renders. A smooth
+   *  scroll started from deep down made the virtualised list mount the rows at the old scroll position first
+   *  and the rows above only as the viewport slid past them (~1.5 s), so a category appeared bottom-up. */
+  const toTop = (id: string) => {
+    const el = document.getElementById(id);
+    if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ behavior: "instant" });
+  };
+  /** the logo on the home page: back to the default view (站点导航 · 全部) at the top */
+  const goHome = (e: React.MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    const changed = tab !== "sites" || cat.sites !== "all";
+    if (changed) {
+      scrollTo({ top: 0, behavior: "instant" });
+      setTab("sites");
+      setCat((c) => ({ ...c, sites: "all" }));
+    } else scrollTo({ top: 0, behavior: "smooth" });
+    if (location.pathname !== "/" || location.search || location.hash) history.replaceState(null, "", "/");
+  };
   const switchTab = (t: Tab) => {
+    toTop("tabs");
     setTab(t);
     if (t === "contents") void loadAll();
-    const el = document.getElementById("tabs");
-    if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ behavior: "smooth" });
   };
   const pickCat = (id: string) => {
+    toTop("content-top");
     setCat((c) => ({ ...c, [tab]: id }));
-    const el = document.getElementById("content-top");
-    if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ behavior: "smooth" });
   };
 
   /* ---------- drag to reorder (admin): optimistic; only the moved row is saved (v0.4.0) ---------- */
@@ -543,7 +560,7 @@ function App({ initial }: { initial: AppData }) {
     <>
       <Starfield />
       <header className="topbar glass">
-        <Link className="brand" href="/" aria-label="夜航书签 首页">
+        <Link className="brand" href="/" aria-label="夜航书签 首页" onClick={goHome}>
           <BrandOrb />
           <span>夜航书签</span>
           <span className="brand-tag">Nocta</span>

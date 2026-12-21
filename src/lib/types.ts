@@ -82,6 +82,11 @@ export interface MonitorDTO {
   host: string;
   port: number;
   sshUser: string;
+  /** server: "ssh" = Nocta logs in (v0.6.2), "agent" = the push agent */
+  mode?: "ssh" | "agent";
+  /** admin only, SSH monitors */
+  sshAuth?: "password" | "key";
+  ssh?: { password: boolean; key: boolean; passphrase: boolean; hostKey: string };
   hostname: string;
   os: string;
   uptime: number | null;

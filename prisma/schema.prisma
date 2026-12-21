@@ -120,6 +120,15 @@ model Monitor {
   host          String    @default("")
   port          Int       @default(22)
   sshUser       String    @default("root")
+  // v0.6.2: "agent" = the push agent reports with `token`; "ssh" = Nocta logs in over SSH and reads the metrics
+  mode          String    @default("agent")
+  sshAuth       String    @default("password")
+  /// encrypted (enc:v1:…) like the other secrets; never sent to the client nor written to a backup
+  sshPassword   String    @default("")
+  sshKey        String    @default("")
+  sshPassphrase String    @default("")
+  /// pinned host key fingerprint (SHA256:…), trusted on first use
+  sshHostKey    String    @default("")
   token         String?   @unique
   hostname      String    @default("")
   os            String    @default("")

@@ -44,11 +44,32 @@ export function useViewWindow(ref: React.RefObject<HTMLElement | null>, quantum:
   return win;
 }
 
-/** the entrance animation (CSS only) runs for the first cards of a freshly mounted list, never on scroll */
-export function useEntrance(ms = 1500) {
+/**
+ * the entrance animation (CSS only) runs for the cards of a freshly mounted list that are in the first screen,
+ * never on scroll. v0.6.2: the delay goes by row (top row first, a light left→right ripple inside a row) and
+ * covers the whole first screen — before, only the first 20 cards faded in, so on a wide screen the lower rows
+ * stood there at once while the upper rows were still appearing.
+ * `geo` gives the columns and how many rows fill a screen. Returns false (no animation) or the delay step.
+ */
+export function useEntrance(geo: () => { cols: number; rows: number }, ms = 1500) {
   const until = useRef<number>(0);
   if (!until.current) until.current = (typeof performance !== "undefined" ? performance.now() : 0) + ms;
-  return useCallback((i: number) => i < 20 && (typeof performance === "undefined" || performance.now() < until.current), []);
+  const geoRef = useRef(geo);
+  geoRef.current = geo;
+  return useCallback((i: number): false | number => {
+    if (typeof performance === "undefined" || performance.now() >= until.current) return false;
+    const { cols, rows } = geoRef.current();
+    const r = Math.floor(i / cols);
+    if (r >= rows) return false;
+    return Math.min(20, r * 2 + (i % cols) * 0.4);
+  }, []);
+}
+
+/** grid geometry for the entrance: columns of the last measured site grid, rows of one screen */
+export function gridGeo() {
+  // before the first measurement (server render + hydration) both sides must agree: assume a 900 px screen
+  const h = typeof window === "undefined" || !lastGrid ? 900 : innerHeight;
+  return { cols: lastGrid?.cols ?? SSR_COLS, rows: Math.ceil(h / (lastGrid?.pitch ?? SSR_PITCH)) + 1 };
 }
 
 /** lists up to this size are rendered whole (windowing costs more than it saves for a few screens of cards) */
@@ -133,6 +154,12 @@ const heightCache = new Map<string, number>();
 const MCell = memo(function MCell({ item, i, render }: { item: { id: string }; i: number; render: (item: never, index: number) => ReactNode }) {
   return <>{render(item as never, i)}</>;
 });
+
+/** masonry geometry for the entrance: reading-order rows of ~200 px (cards are taller, so this over-covers) */
+export function masonryGeo() {
+  const w = typeof document === "undefined" ? 900 : (document.querySelector(".layout > .content") as HTMLElement | null)?.clientWidth ?? 900;
+  return { cols: masonryCols(w), rows: Math.ceil((typeof window === "undefined" ? 900 : innerHeight) / 200) + 1 };
+}
 
 /** columns that fit, from the width of the content column (so the first render already has the right count) */
 export function masonryCols(width: number, min = 290, gap = 16) {

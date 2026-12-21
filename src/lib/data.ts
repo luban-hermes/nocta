@@ -78,6 +78,11 @@ export function monitorDTO(
     host: m.host,
     port: m.port,
     sshUser: m.sshUser,
+    mode: m.kind === "server" ? (m.mode === "ssh" ? "ssh" : "agent") : undefined,
+    // v0.6.2: secrets never leave the server — the admin only learns whether one is saved
+    ...(admin && m.kind === "server" && m.mode === "ssh"
+      ? { sshAuth: m.sshAuth === "key" ? "key" : "password", ssh: { password: !!m.sshPassword, key: !!m.sshKey, passphrase: !!m.sshPassphrase, hostKey: m.sshHostKey } }
+      : {}),
     hostname: m.hostname,
     os: m.os,
     uptime: m.uptime,

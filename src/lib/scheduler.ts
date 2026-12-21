@@ -1,7 +1,7 @@
 import "server-only";
 import { prisma } from "./db";
 import { getSettings } from "./settings";
-import { checkMonitor } from "./monitor";
+import { pollMonitor } from "./monitor";
 import { ensureDefaultCategories } from "./bookmarks";
 import { backfillIcons } from "./icons";
 import { runScheduledBackup } from "./backup";
@@ -29,14 +29,15 @@ async function tick() {
   void runScheduledBackup().catch((e) => console.error("[nocta] scheduled backup failed", e));
   if (!env.monitorScheduler) return;
   const monitors = await prisma.monitor.findMany({
-    where: { kind: "http", paused: false },
+    // v0.6.2: 「SSH 登录」 server monitors are polled by the scheduler too (agent servers push on their own)
+    where: { paused: false, OR: [{ kind: "http" }, { kind: "server", mode: "ssh" }] },
     select: { id: true, interval: true, lastCheckedAt: true },
   });
   const due = monitors.filter((m) => !state.running.has(m.id) && (!m.lastCheckedAt || now - m.lastCheckedAt.getTime() >= Math.max(10, m.interval) * 1000 - 500));
   const slots = Math.max(0, CONCURRENCY - state.running.size);
   for (const m of due.slice(0, slots)) {
     state.running.add(m.id);
-    checkMonitor(m.id)
+    pollMonitor(m.id)
       .catch((e) => console.error("[nocta] check failed", m.id, e))
       .finally(() => state.running.delete(m.id));
   }

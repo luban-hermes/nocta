@@ -18,7 +18,7 @@ import { DEFS, getInternal, getSettings, saveSettings, setInternal, type Setting
  * S3-compatible backups (item 5): AWS S3, Cloudflare R2, MinIO, Backblaze B2, 阿里云 OSS / 腾讯云 COS (S3 API) …
  * One backup = one gzip'd JSON object: the non-secret settings + every table (categories, sites,
  * contents, monitors, checks, metrics) + the cached / uploaded icon files.
- * Secrets (AI key, S3 secret, admin password, session secret) are never written to a backup.
+ * Secrets (AI key, S3 secret, admin password, session secret, SSH passwords / keys) are never written to a backup.
  */
 
 export const FORMAT = "nocta-backup";
@@ -140,7 +140,9 @@ export async function* dumpChunks(): AsyncGenerator<string> {
         if ((name === "sites" || name === "contents") && icon) used.add(icon);
         const cover = (r as { coverFile?: string }).coverFile;
         if (name === "contents" && cover) usedCovers.add(cover);
-        part += (first ? "" : ",") + JSON.stringify(r);
+        // v0.6.2: SSH credentials are secrets — like the AI key they never travel in a backup
+        const row = name === "monitors" ? { ...r, sshPassword: "", sshKey: "", sshPassphrase: "" } : r;
+        part += (first ? "" : ",") + JSON.stringify(row);
         first = false;
       }
       yield part;

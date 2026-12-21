@@ -58,10 +58,10 @@ function Save({ url, title: t0, categories }: { url: string; title: string; cate
   return (
     <main className="save-wrap">
       <form className="login-card glass save-card" onSubmit={save}>
-        <div className="brand save-brand">
+        <a className="brand save-brand" href="/" aria-label="返回首页">
           <BrandOrb />
           <span>存到夜航</span>
-        </div>
+        </a>
         {!valid ? (
           <p className="f-err" role="alert">这个页面不能保存</p>
         ) : item ? (

@@ -49,8 +49,8 @@ type CardEvents = {
   onMenu?: (x: number, y: number) => void;
   /** static copy drawn in the drag overlay */
   overlay?: boolean;
-  /** play the entrance animation (default: yes, except in the overlay) */
-  anim?: boolean;
+  /** play the entrance animation (default: yes, except in the overlay); a number = its delay step (v0.6.2: by row) */
+  anim?: boolean | number;
 };
 
 /* ---------- reachability of one link, as seen from this browser (item 13) ---------- */
@@ -84,7 +84,7 @@ export const SiteCard = memo(function SiteCard({ site, index, handle, onMenu, me
     el.style.setProperty("--ry", `${(x - 0.5) * 12}deg`);
   };
   return (
-    <Enter i={index} on={anim ?? !overlay}>
+    <Enter i={typeof anim === "number" ? anim : index} on={anim === undefined ? !overlay : anim !== false}>
       <a
         {...mergeHandlers(handle, lp)}
         className={cn("site", hot && !overlay && "is-hot")}
@@ -155,7 +155,7 @@ export const ContentCard = memo(function ContentCard({ c, index, onOpen, open, h
   const doOpen = () => (onOpen ? onOpen() : open?.(c));
   const lp = useLongPress(onMenu ?? null);
   return (
-    <Enter i={index} on={anim ?? !overlay}>
+    <Enter i={typeof anim === "number" ? anim : index} on={anim === undefined ? !overlay : anim !== false}>
     <article
       {...mergeHandlers(handle, lp)}
       className="item"

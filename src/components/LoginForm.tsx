@@ -28,10 +28,10 @@ export function LoginForm({ next, publicMode }: { next: string; publicMode: bool
     <>
       <Starfield />
       <form className="login-card glass" onSubmit={submit}>
-        <div className="brand" style={{ marginBottom: 18 }}>
+        <Link className="brand" href="/" aria-label="返回首页" style={{ marginBottom: 18 }}>
           <BrandOrb />
           <span>夜航后台</span>
-        </div>
+        </Link>
         <h1 style={{ fontSize: 20, fontWeight: 600, marginBottom: 18 }}>管理员登录</h1>
         <Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="密码" autoFocus autoComplete="current-password" aria-label="密码" />
         <p className="f-err" role="alert" style={{ margin: "8px 2px" }}>{err}</p>
